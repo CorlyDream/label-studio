@@ -1,12 +1,15 @@
 """This file and its contents are licensed under the Apache License 2.0. Please see the included NOTICE for copyright information and LICENSE for a copy of the license."""
 
+from io import BytesIO
 from unittest.mock import patch
 
 from data_import.models import FileUpload
 from django.conf import settings
 from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
+from PIL import Image
 from projects.models import ProjectImport, ProjectReimport
 from projects.tests.access_setup import make_access_world
 from ranged_fileresponse import RangedFileResponse
@@ -30,6 +33,39 @@ def _uploaded_file_url(upload):
 
 
 class ImportAccessTests(APITestCase):
+    def test_image_upload_creates_one_task_each_time_for_members_and_managers(self):
+        world = make_access_world()
+        url = reverse('data_import:api-projects:project-upload-image', kwargs={'pk': world.project_1.id})
+        data = BytesIO()
+        Image.new('RGB', (1, 1)).save(data, format='PNG')
+        task_ids = []
+        for user in (world.member_a, world.member_a, world.creator):
+            self.client.force_authenticate(user)
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(url, {'image': SimpleUploadedFile('one.png', data.getvalue())})
+            self.assertEqual(response.status_code, 201, response.content)
+            task = Task.objects.get(pk=response.data['task_id'], project=world.project_1)
+            self.assertEqual(task.file_upload.user_id, user.id)
+            task_ids.append(task.pk)
+        self.assertEqual(len(set(task_ids)), 3)
+
+    def test_image_upload_rejects_other_payloads_and_hidden_projects(self):
+        world = make_access_world()
+        self.client.force_authenticate(world.member_a)
+        url = reverse('data_import:api-projects:project-upload-image', kwargs={'pk': world.project_1.id})
+        for payload in (
+            {'image': SimpleUploadedFile('bad.png', b'not an image')},
+            {'image': SimpleUploadedFile('tasks.json', b'[]')},
+            {'image': [SimpleUploadedFile('a.jpg', b'x'), SimpleUploadedFile('b.jpg', b'x')]},
+            {'url': 'https://example.org/image.jpg'},
+        ):
+            self.assertEqual(self.client.post(url, payload).status_code, 400)
+        self.assertEqual(self.client.post(url, [{'data': {'text': 'task'}}], format='json').status_code, 415)
+        self.client.force_authenticate(world.unassigned)
+        self.assertEqual(self.client.post(url, {}).status_code, 404)
+        self.assertFalse(FileUpload.objects.filter(project=world.project_1).exists())
+        self.assertFalse(Task.objects.filter(project=world.project_1).exists())
+
     def test_member_import_and_reimport_do_not_enqueue(self):
         world = make_access_world()
         upload = _save_upload(world.project_1, world.creator)

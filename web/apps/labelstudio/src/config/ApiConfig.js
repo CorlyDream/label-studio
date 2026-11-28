@@ -38,6 +38,7 @@ export const API_CONFIG = {
     createSampleTask: "POST:/projects/:pk/sample-task",
     fileUploads: "/projects/:pk/file-uploads",
     deleteFileUploads: "DELETE:/projects/:pk/file-uploads",
+    uploadProjectImage: "POST:/projects/:pk/upload-image",
     importFiles: "POST:/projects/:pk/import",
     reimportFiles: "POST:/projects/:pk/reimport",
     dataSummary: "/projects/:pk/summary",

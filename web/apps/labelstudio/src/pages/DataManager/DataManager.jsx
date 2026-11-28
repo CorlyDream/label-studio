@@ -14,6 +14,7 @@ import { isDefined } from "../../utils/helpers";
 import { ImportModal } from "../CreateProject/Import/ImportModal";
 import { ExportPage } from "../ExportPage/ExportPage";
 import { clearProjectHotkeysRuntime } from "@humansignal/app-common/pages/AccountSettings/hooks/useHotkeys";
+import { ImageUpload } from "./ImageUpload";
 import { initializeDataManager } from "./initializeDataManager";
 import { useReloadDataManagerOnProjectChange } from "./useReloadDataManagerOnProjectChange";
 
@@ -290,6 +291,17 @@ DataManagerPage.context = ({ dmRef }) => {
 
   return project && project.id ? (
     <Space size="small">
+      {mode === "explorer" && project.access?.can_annotate && String(dmRef?.projectId) === String(project.id) && (
+        <ImageUpload
+          key={project.id}
+          projectId={project.id}
+          onComplete={async () => {
+            await dmRef.store.fetchProject({ force: true, interaction: "refresh" });
+            await dmRef.store.refreshColumns?.();
+            await dmRef.store.currentView?.reload({ interaction: "refresh" });
+          }}
+        />
+      )}
       {project.expert_instruction && mode !== "explorer" && (
         <Button
           size="small"
