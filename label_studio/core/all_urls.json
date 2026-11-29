@@ -264,6 +264,12 @@
         "decorators": ""
     },
     {
+        "url": "/api/projects/<int:pk>/upload-image",
+        "module": "data_import.api.ProjectImageUploadAPI",
+        "name": "data_import:api-projects:project-upload-image",
+        "decorators": ""
+    },
+    {
         "url": "/api/projects/<int:pk>/import",
         "module": "data_import.api.ImportAPI",
         "name": "data_import:api-projects:project-import",

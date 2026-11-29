@@ -5,6 +5,7 @@ import logging
 import mimetypes
 import time
 import traceback
+from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from core.decorators import override_report_only_csp
@@ -15,7 +16,9 @@ from core.utils.common import retry_database_locked, timeit
 from core.utils.exceptions import extract_message
 from core.utils.params import bool_from_request, list_of_strings_from_request
 from csp.decorators import csp
+from django import forms
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.storage import FileSystemStorage
 from django.db import transaction
 from django.http import HttpResponse
@@ -53,7 +56,7 @@ from .functions import (
 )
 from .models import FileUpload
 from .serializers import FileUploadSerializer, ImportApiSerializer, PredictionSerializer
-from .uploader import create_file_uploads, load_tasks
+from .uploader import check_tasks_max_file_size, create_file_upload, create_file_uploads, load_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -280,13 +283,18 @@ class ImportAPI(generics.CreateAPIView):
     def post(self, *args, **kwargs):
         return super(ImportAPI, self).post(*args, **kwargs)
 
+    def _dispatch_import_effect(self, callback):
+        callback()
+
     def _save(self, tasks):
         serializer = self.get_serializer(data=tasks, many=True)
         serializer.is_valid(raise_exception=True)
         task_instances = serializer.save(project_id=self.kwargs['pk'])
         project = generics.get_object_or_404(Project.objects.for_user(self.request.user), pk=self.kwargs['pk'])
-        emit_webhooks_for_instance(
-            self.request.user.active_organization, project, WebhookAction.TASKS_CREATED, task_instances
+        self._dispatch_import_effect(
+            lambda: emit_webhooks_for_instance(
+                self.request.user.active_organization, project, WebhookAction.TASKS_CREATED, task_instances
+            )
         )
         return task_instances, serializer
 
@@ -333,31 +341,10 @@ class ImportAPI(generics.CreateAPIView):
                     )
 
         if commit_to_project:
-            # Immediately create project tasks and update project states and counters
-            tasks, serializer = self._save(parsed_data)
-            task_count = len(tasks)
-            annotation_count = len(serializer.db_annotations)
-            prediction_count = len(serializer.db_predictions)
-
-            recalculate_stats_counts = {
-                'task_count': task_count,
-                'annotation_count': annotation_count,
-                'prediction_count': prediction_count,
-            }
-
-            # Update counters (like total_annotations) for new tasks and after bulk update tasks stats. It should be a
-            # single operation as counters affect bulk is_labeled update
-            project.update_tasks_counters_and_task_states(
-                tasks_queryset=tasks,
-                maximum_annotations_changed=False,
-                overlap_cohort_percentage_changed=False,
-                tasks_number_changed=True,
-                recalculate_stats_counts=recalculate_stats_counts,
-            )
-            logger.info('Tasks bulk_update finished (sync import)')
-
-            project.summary.update_data_columns(parsed_data)
-            # TODO: project.summary.update_created_annotations_and_labels
+            tasks, counts = self._commit_tasks(project, parsed_data)
+            task_count = counts['task_count']
+            annotation_count = counts['annotation_count']
+            prediction_count = counts['prediction_count']
         else:
             # Do nothing - just output file upload ids for further use
             task_count = len(parsed_data)
@@ -380,6 +367,25 @@ class ImportAPI(generics.CreateAPIView):
             response['task_ids'] = [task.id for task in tasks]
 
         return Response(response, status=status.HTTP_201_CREATED)
+
+    def _commit_tasks(self, project, parsed_data):
+        tasks, serializer = self._save(parsed_data)
+        counts = {
+            'task_count': len(tasks),
+            'annotation_count': len(serializer.db_annotations),
+            'prediction_count': len(serializer.db_predictions),
+        }
+        self._dispatch_import_effect(
+            lambda: project.update_tasks_counters_and_task_states(
+                tasks_queryset=tasks,
+                maximum_annotations_changed=False,
+                overlap_cohort_percentage_changed=False,
+                tasks_number_changed=True,
+                recalculate_stats_counts=counts,
+            )
+        )
+        project.summary.update_data_columns(parsed_data)
+        return tasks, counts
 
     @timeit
     def async_import(self, request, project, preannotated_from_fields, commit_to_project, return_task_ids):
@@ -709,6 +715,66 @@ class ImportPredictionsAPI(generics.CreateAPIView):
 class TasksBulkCreateAPI(ImportAPI):
     # just for compatibility - can be safely removed
     pass
+
+
+@method_decorator(
+    name='post',
+    decorator=extend_schema(
+        tags=['Import'],
+        summary='Upload a project image',
+        description='Save one image in an accessible project and create its annotation task.',
+        parameters=[],
+        request={
+            'multipart/form-data': {
+                'type': 'object',
+                'properties': {'image': {'type': 'string', 'format': 'binary'}},
+                'required': ['image'],
+            }
+        },
+        responses={201: {'type': 'object', 'properties': {'task_id': {'type': 'integer'}}}},
+        operation_id='projects_upload_image',
+    ),
+)
+class ProjectImageUploadAPI(ImportAPI):
+    """Immediately create one image task for a member of the target project."""
+
+    parser_classes = (MultiPartParser,)
+    permission_required = all_permissions.projects_view
+
+    def _dispatch_import_effect(self, callback):
+        # Workers must see the task created by this endpoint's atomic upload.
+        transaction.on_commit(callback)
+
+    def create(self, request, *args, **kwargs):
+        project = generics.get_object_or_404(Project.objects.for_user(request.user), pk=self.kwargs['pk'])
+        images = request.FILES.getlist('image')
+        if set(request.data) != {'image'} or len(images) != 1 or len(request.data.getlist('image')) != 1:
+            raise ValidationError('Select one image per request.')
+        image = images[0]
+        check_tasks_max_file_size(image.size)
+        formats = {'.jpg': 'JPEG', '.jpeg': 'JPEG', '.png': 'PNG', '.gif': 'GIF', '.bmp': 'BMP', '.webp': 'WEBP'}
+        expected = formats.get(Path(image.name).suffix.lower())
+        if not expected:
+            raise ValidationError('Select a JPEG, PNG, GIF, BMP or WebP image.')
+        try:
+            verified = forms.ImageField().clean(image)
+        except DjangoValidationError as exc:
+            raise ValidationError('The file is not a valid image.') from exc
+        if verified.image.format != expected:
+            raise ValidationError('The image format does not match its file extension.')
+
+        upload = None
+        try:
+            with transaction.atomic():
+                upload = create_file_upload(request.user, project, image)
+                tasks, _, _ = FileUpload.load_tasks_from_uploaded_files(project, [upload.pk])
+                saved, _ = self._commit_tasks(project, tasks)
+        except Exception:
+            # The file storage does not participate in the database transaction.
+            if upload is not None and not FileUpload.objects.filter(pk=upload.pk).exists():
+                upload.file.delete(save=False)
+            raise
+        return Response({'task_id': saved[0].pk}, status=status.HTTP_201_CREATED)
 
 
 class ReImportAPI(ImportAPI):

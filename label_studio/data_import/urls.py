@@ -11,6 +11,7 @@ _api_urlpatterns = [path('file-upload/<int:pk>', api.FileUploadAPI.as_view(), na
 _api_projects_urlpatterns = [
     # import api
     path('<int:pk>/tasks/bulk/', api.TasksBulkCreateAPI.as_view(), name='project-tasks-bulk-upload'),
+    path('<int:pk>/upload-image', api.ProjectImageUploadAPI.as_view(), name='project-upload-image'),
     path('<int:pk>/import', api.ImportAPI.as_view(), name='project-import'),
     path('<int:pk>/import/predictions', api.ImportPredictionsAPI.as_view(), name='project-import-predictions'),
     path('<int:pk>/reimport', api.ReImportAPI.as_view(), name='project-reimport'),
