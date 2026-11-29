@@ -283,12 +283,15 @@ class ImportAPI(generics.CreateAPIView):
     def post(self, *args, **kwargs):
         return super(ImportAPI, self).post(*args, **kwargs)
 
+    def _dispatch_import_effect(self, callback):
+        callback()
+
     def _save(self, tasks):
         serializer = self.get_serializer(data=tasks, many=True)
         serializer.is_valid(raise_exception=True)
         task_instances = serializer.save(project_id=self.kwargs['pk'])
         project = generics.get_object_or_404(Project.objects.for_user(self.request.user), pk=self.kwargs['pk'])
-        transaction.on_commit(
+        self._dispatch_import_effect(
             lambda: emit_webhooks_for_instance(
                 self.request.user.active_organization, project, WebhookAction.TASKS_CREATED, task_instances
             )
@@ -372,9 +375,7 @@ class ImportAPI(generics.CreateAPIView):
             'annotation_count': len(serializer.db_annotations),
             'prediction_count': len(serializer.db_predictions),
         }
-        project.summary.update_data_columns(parsed_data)
-        # A worker needs to see the committed task rows.
-        transaction.on_commit(
+        self._dispatch_import_effect(
             lambda: project.update_tasks_counters_and_task_states(
                 tasks_queryset=tasks,
                 maximum_annotations_changed=False,
@@ -383,6 +384,7 @@ class ImportAPI(generics.CreateAPIView):
                 recalculate_stats_counts=counts,
             )
         )
+        project.summary.update_data_columns(parsed_data)
         return tasks, counts
 
     @timeit
@@ -738,6 +740,10 @@ class ProjectImageUploadAPI(ImportAPI):
 
     parser_classes = (MultiPartParser,)
     permission_required = all_permissions.projects_view
+
+    def _dispatch_import_effect(self, callback):
+        # Workers must see the task created by this endpoint's atomic upload.
+        transaction.on_commit(callback)
 
     def create(self, request, *args, **kwargs):
         project = generics.get_object_or_404(Project.objects.for_user(request.user), pk=self.kwargs['pk'])
