@@ -295,6 +295,7 @@ DataManagerPage.context = ({ dmRef }) => {
         <ImageUpload
           key={project.id}
           projectId={project.id}
+          projectTitle={project.title}
           onComplete={async () => {
             await dmRef.store.fetchProject({ force: true, interaction: "refresh" });
             await dmRef.store.refreshColumns?.();

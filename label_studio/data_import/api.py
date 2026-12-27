@@ -3,6 +3,7 @@
 import json
 import logging
 import mimetypes
+import re
 import time
 import traceback
 from pathlib import Path
@@ -727,7 +728,10 @@ class TasksBulkCreateAPI(ImportAPI):
         request={
             'multipart/form-data': {
                 'type': 'object',
-                'properties': {'image': {'type': 'string', 'format': 'binary'}},
+                'properties': {
+                    'image': {'type': 'string', 'format': 'binary'},
+                    'upload_batch': {'type': 'string'},
+                },
                 'required': ['image'],
             }
         },
@@ -740,6 +744,7 @@ class ProjectImageUploadAPI(ImportAPI):
 
     parser_classes = (MultiPartParser,)
     permission_required = all_permissions.projects_view
+    _UPLOAD_BATCH_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 
     def _dispatch_import_effect(self, callback):
         # Workers must see the task created by this endpoint's atomic upload.
@@ -747,13 +752,31 @@ class ProjectImageUploadAPI(ImportAPI):
 
     def create(self, request, *args, **kwargs):
         project = generics.get_object_or_404(Project.objects.for_user(request.user), pk=self.kwargs['pk'])
+        allowed_keys = {'image', 'upload_batch'}
         images = request.FILES.getlist('image')
-        if set(request.data) != {'image'} or len(images) != 1 or len(request.data.getlist('image')) != 1:
+        if (
+            not set(request.data).issubset(allowed_keys)
+            or 'image' not in request.data
+            or len(images) != 1
+            or len(request.data.getlist('image')) != 1
+        ):
             raise ValidationError('Select one image per request.')
+        upload_batch = None
+        if 'upload_batch' in request.data:
+            batch_values = request.data.getlist('upload_batch')
+            if (
+                'upload_batch' in request.FILES
+                or len(batch_values) != 1
+                or not isinstance(batch_values[0], str)
+                or not self._UPLOAD_BATCH_RE.fullmatch(batch_values[0])
+            ):
+                raise ValidationError('Invalid upload_batch.')
+            upload_batch = batch_values[0]
         image = images[0]
+        original_filename = re.split(r'[\\/]', image.name)[-1]
         check_tasks_max_file_size(image.size)
         formats = {'.jpg': 'JPEG', '.jpeg': 'JPEG', '.png': 'PNG', '.gif': 'GIF', '.bmp': 'BMP', '.webp': 'WEBP'}
-        expected = formats.get(Path(image.name).suffix.lower())
+        expected = formats.get(Path(original_filename).suffix.lower())
         if not expected:
             raise ValidationError('Select a JPEG, PNG, GIF, BMP or WebP image.')
         try:
@@ -768,6 +791,12 @@ class ProjectImageUploadAPI(ImportAPI):
             with transaction.atomic():
                 upload = create_file_upload(request.user, project, image)
                 tasks, _, _ = FileUpload.load_tasks_from_uploaded_files(project, [upload.pk])
+                config_keys = {key.split('[')[0].split('.')[0] for key in project.data_types.keys()}
+                task_data = tasks[0]['data']
+                if original_filename and 'file_name' not in config_keys and 'file_name' not in task_data:
+                    task_data['file_name'] = original_filename
+                if upload_batch and 'upload_batch' not in config_keys and 'upload_batch' not in task_data:
+                    task_data['upload_batch'] = upload_batch
                 saved, _ = self._commit_tasks(project, tasks)
         except Exception:
             # The file storage does not participate in the database transaction.
