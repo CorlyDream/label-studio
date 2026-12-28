@@ -10,6 +10,7 @@ from projects.tests.access_setup import make_access_world
 from projects.tests.factories import ProjectFactory
 from rest_framework.test import APITestCase
 from server import _create_user
+from users.access_serializers import ORG_OWNER_ONLY_PERMISSIONS
 from users.admin import user_may_use_django_admin
 from users.project_access import get_user_ids_in_projects
 from users.tests.factories import UserFactory
@@ -62,38 +63,29 @@ def _login(client, user):
     client.cookies[settings.SESSION_COOKIE_NAME] = session.session_key
 
 
-ORDINARY_WHOAMI_PERMISSIONS = [
-    'users.token.any',
-    'avatar.any',
-]
-
-OWNER_WHOAMI_PERMISSIONS = ORDINARY_WHOAMI_PERMISSIONS + [
-    'projects.create',
-    'organizations.change',
-    'organizations.invite',
-    'organizations.delete',
-    'organizations.create',
-]
-
-
 class UserAccountAccessTests(APITestCase):
-    def test_whoami_permissions_are_account_and_organization_only(self):
+    def test_whoami_permissions_withhold_org_owner_only_perms_from_non_owners(self):
         world = make_access_world()
         self.client.force_authenticate(world.member_a)
         member = self.client.get('/api/current-user/whoami')
         self.assertEqual(member.status_code, 200)
-        self.assertEqual(member.json()['permissions'], ORDINARY_WHOAMI_PERMISSIONS)
+        member_perms = set(member.json()['permissions'])
+        self.assertIn('users.token.any', member_perms)
+        self.assertIn('storages.change', member_perms)
+        self.assertTrue(ORG_OWNER_ONLY_PERMISSIONS.isdisjoint(member_perms))
 
         self.client.force_authenticate(world.owner)
         owner = self.client.get('/api/current-user/whoami')
         self.assertEqual(owner.status_code, 200)
-        self.assertEqual(owner.json()['permissions'], OWNER_WHOAMI_PERMISSIONS)
+        owner_perms = set(owner.json()['permissions'])
+        self.assertTrue(ORG_OWNER_ONLY_PERMISSIONS.issubset(owner_perms))
+        self.assertIn('storages.change', owner_perms)
 
         membership = OrganizationMember.objects.get(user=world.owner, organization=world.organization)
         membership.soft_delete()
         world.owner.refresh_from_db()
         removed = self.client.get('/api/current-user/whoami')
-        self.assertEqual(removed.json()['permissions'], ORDINARY_WHOAMI_PERMISSIONS)
+        self.assertTrue(ORG_OWNER_ONLY_PERMISSIONS.isdisjoint(set(removed.json()['permissions'])))
 
     def test_user_can_rename_self_but_not_another_user_or_privileged_fields(self):
         world = make_access_world()

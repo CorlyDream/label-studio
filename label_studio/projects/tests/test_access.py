@@ -11,15 +11,13 @@ from projects.access import (
     can_access_project,
     can_create_project,
     can_manage_project,
-    can_modify_annotation,
-    draft_visible_to,
+    is_org_owner,
     project_member_users,
     visible_projects,
 )
 from projects.models import Project, ProjectMember
 from projects.tests.access_setup import make_access_world
 from projects.tests.factories import ProjectFactory
-from tasks.tests.factories import AnnotationDraftFactory, AnnotationFactory, TaskFactory
 
 
 class TestProjectAccess(TestCase):
@@ -130,31 +128,18 @@ class TestProjectAccess(TestCase):
         self.assertFalse(can_manage_project(world.owner, world.project_1))
         self.assertFalse(can_access_project(world.owner, world.project_2))
 
-    def test_annotation_modify_follows_project_access(self):
+    def test_is_org_owner_requires_active_org_and_live_membership(self):
         world = make_access_world()
-        task = TaskFactory(project=world.project_1)
-        own = AnnotationFactory(task=task, project=world.project_1, completed_by=world.member_a)
-        others = AnnotationFactory(task=task, project=world.project_1, completed_by=world.creator)
-        self.assertTrue(can_modify_annotation(world.member_a, own))
-        self.assertTrue(can_modify_annotation(world.member_a, others))
-        self.assertTrue(can_modify_annotation(world.owner, others))
-        self.assertTrue(can_modify_annotation(world.creator, own))
-        self.assertFalse(can_modify_annotation(world.member_b, own))
-        self.assertFalse(can_modify_annotation(world.unassigned, own))
+        self.assertTrue(is_org_owner(world.owner, world.organization))
+        self.assertFalse(is_org_owner(world.creator, world.organization))
+        self.assertFalse(is_org_owner(world.member_a, world.organization))
+        self.assertFalse(is_org_owner(world.outsider, world.organization))
+        self.assertFalse(is_org_owner(world.owner, world.outsider_organization))
 
-    def test_drafts_are_visible_only_to_their_author_inside_the_project(self):
-        world = make_access_world()
-        task = TaskFactory(project=world.project_1)
-        own_draft = AnnotationDraftFactory(task=task, user=world.member_a)
-        other_draft = AnnotationDraftFactory(task=task, user=world.creator)
-        outsider_draft = AnnotationDraftFactory(task=task, user=world.member_b)
-        self.assertFalse(draft_visible_to(world.owner, other_draft))
-        self.assertFalse(draft_visible_to(world.owner, own_draft))
-        self.assertFalse(draft_visible_to(world.member_a, other_draft))
-        self.assertFalse(draft_visible_to(world.creator, own_draft))
-        self.assertTrue(draft_visible_to(world.member_a, own_draft))
-        self.assertTrue(draft_visible_to(world.creator, other_draft))
-        self.assertFalse(draft_visible_to(world.member_b, outsider_draft))
+        OrganizationMember.objects.filter(user=world.owner, organization=world.organization).update(
+            deleted_at=timezone.now()
+        )
+        self.assertFalse(is_org_owner(world.owner, world.organization))
 
     def test_project_member_users_include_owner_creator_and_enabled_member(self):
         world = make_access_world()

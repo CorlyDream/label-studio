@@ -361,13 +361,13 @@
     },
     {
         "url": "/api/dm/",
-        "module": "core.views.MappedAPIRootView",
+        "module": "rest_framework.routers.APIRootView",
         "name": "data_manager:api:api-root",
         "decorators": ""
     },
     {
         "url": "/api/dm/<drf_format_suffix:format>",
-        "module": "core.views.MappedAPIRootView",
+        "module": "rest_framework.routers.APIRootView",
         "name": "data_manager:api:api-root",
         "decorators": ""
     },
@@ -517,13 +517,13 @@
     },
     {
         "url": "/api/",
-        "module": "core.views.MappedAPIRootView",
+        "module": "rest_framework.routers.APIRootView",
         "name": "api-root",
         "decorators": ""
     },
     {
         "url": "/api/<drf_format_suffix:format>",
-        "module": "core.views.MappedAPIRootView",
+        "module": "rest_framework.routers.APIRootView",
         "name": "api-root",
         "decorators": ""
     },
@@ -691,13 +691,13 @@
     },
     {
         "url": "/api/",
-        "module": "core.views.MappedAPIRootView",
+        "module": "rest_framework.routers.APIRootView",
         "name": "tasks:api-predictions:api-root",
         "decorators": ""
     },
     {
         "url": "/api/<drf_format_suffix:format>",
-        "module": "core.views.MappedAPIRootView",
+        "module": "rest_framework.routers.APIRootView",
         "name": "tasks:api-predictions:api-root",
         "decorators": ""
     },
@@ -1104,12 +1104,6 @@
         "decorators": ""
     },
     {
-        "url": "/api/ml/interactive-backends",
-        "module": "ml.api.MLInteractiveBackendListAPI",
-        "name": "ml:api:ml-interactive-list",
-        "decorators": ""
-    },
-    {
         "url": "/api/ml/<int:pk>",
         "module": "ml.api.MLBackendDetailAPI",
         "name": "ml:api:ml-detail",
@@ -1155,12 +1149,6 @@
         "url": "/api/webhooks/info/",
         "module": "webhooks.api.WebhookInfoAPI",
         "name": "webhooks:api:webhook-info",
-        "decorators": ""
-    },
-    {
-        "url": "/api/labels/bulk/",
-        "module": "labels_manager.api.LabelBulkUpdateAPI",
-        "name": "labels_manager:api-labels-bulk-slash",
         "decorators": ""
     },
     {
@@ -1213,13 +1201,13 @@
     },
     {
         "url": "/api/",
-        "module": "core.views.MappedAPIRootView",
+        "module": "rest_framework.routers.APIRootView",
         "name": "labels_manager:api-labels:api-root",
         "decorators": ""
     },
     {
         "url": "/api/<drf_format_suffix:format>",
-        "module": "core.views.MappedAPIRootView",
+        "module": "rest_framework.routers.APIRootView",
         "name": "labels_manager:api-labels:api-root",
         "decorators": ""
     },
@@ -2161,31 +2149,31 @@
     },
     {
         "url": "/docs/api/schema/",
-        "module": "core.views.OpenAPISchemaView",
+        "module": "drf_spectacular.views.SpectacularAPIView",
         "name": "schema",
         "decorators": ""
     },
     {
         "url": "/docs/api/schema/swagger-ui/",
-        "module": "core.views.OpenAPISwaggerView",
+        "module": "drf_spectacular.views.SpectacularSwaggerView",
         "name": "swagger-ui",
         "decorators": ""
     },
     {
         "url": "/docs/api/schema/redoc/",
-        "module": "core.views.OpenAPIRedocView",
+        "module": "drf_spectacular.views.SpectacularRedocView",
         "name": "redoc",
         "decorators": ""
     },
     {
         "url": "/docs/api/schema/json/",
-        "module": "core.views.OpenAPIJSONView",
+        "module": "drf_spectacular.views.SpectacularJSONAPIView",
         "name": "schema-json",
         "decorators": ""
     },
     {
         "url": "/docs/api/schema/yaml/",
-        "module": "core.views.OpenAPIYAMLView",
+        "module": "drf_spectacular.views.SpectacularYAMLAPIView",
         "name": "schema-yaml",
         "decorators": ""
     }

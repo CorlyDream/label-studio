@@ -1513,23 +1513,9 @@ def annotate_avg_lead_time(queryset):
 
 
 def annotate_draft_exists(queryset):
-    """Annotate whether the request user has a draft on each task.
-
-    Responsibility: the Data Manager ``draft_exists`` flag.
-
-    Boundary: only that user's drafts count. A missing request or anonymous
-    user matches nothing, so another person's draft is not visible. Draft text
-    is not selected.
-    """
     from tasks.models import AnnotationDraft
 
-    user = getattr(getattr(queryset, 'request', None), 'user', None)
-    user_id = user.id if getattr(user, 'is_authenticated', False) else None
-    if user_id is None:
-        drafts = AnnotationDraft.objects.none()
-    else:
-        drafts = AnnotationDraft.objects.filter(task=OuterRef('pk'), user_id=user_id)
-    return queryset.annotate(draft_exists=Exists(drafts))
+    return queryset.annotate(draft_exists=Exists(AnnotationDraft.objects.filter(task=OuterRef('pk'))))
 
 
 def file_upload(queryset):

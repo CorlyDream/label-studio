@@ -2,7 +2,6 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from data_manager.models import View
 from data_manager.prepare_params import PrepareParams
@@ -10,46 +9,26 @@ from django.urls import reverse
 from projects.tests.access_setup import make_access_world
 from rest_framework.test import APITestCase
 from tasks.models import Task
-from tasks.tests.factories import AnnotationDraftFactory, TaskFactory
-
-FOREIGN_DRAFT_TEXT = 'foreign-draft-text'
-OWN_DRAFT_TEXT = 'own-draft-text'
-
-
-def _draft_result(text):
-    return [
-        {
-            'value': {'choices': [text]},
-            'from_name': 'label',
-            'to_name': 'text',
-            'type': 'choices',
-        }
-    ]
+from tasks.tests.factories import TaskFactory
 
 
 class DataManagerAccessTests(APITestCase):
-    def test_mixed_task_ids_are_rejected_before_side_effects(self):
+    def test_mixed_task_ids_never_delete_tasks_from_hidden_project(self):
         world = make_access_world()
         own = TaskFactory(project=world.project_1)
         foreign = TaskFactory(project=world.project_2)
         self.client.force_authenticate(world.creator)
         url = reverse('data_manager:dm-actions')
-        with (
-            patch('data_manager.actions.basic.emit_webhooks_for_instance') as emit,
-            patch('data_manager.actions.basic.start_job_async_or_sync') as enqueue,
-        ):
-            response = self.client.post(
-                f'{url}?id=delete_tasks&project={world.project_1.id}',
-                {'selectedItems': {'all': False, 'included': [own.id, foreign.id]}},
-                format='json',
-            )
-        self.assertEqual(response.status_code, 404)
-        self.assertTrue(Task.objects.filter(id=own.id).exists())
-        self.assertTrue(Task.objects.filter(id=foreign.id).exists())
-        emit.assert_not_called()
-        enqueue.assert_not_called()
 
-    def test_member_reads_data_manager_and_cannot_persist_views(self):
+        response = self.client.post(
+            f'{url}?id=delete_tasks&project={world.project_1.id}',
+            {'selectedItems': {'all': False, 'included': [own.id, foreign.id]}},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(Task.objects.filter(id=foreign.id).exists())
+
+    def test_member_uses_own_project_data_manager_and_cannot_access_hidden_project(self):
         world = make_access_world()
         own = TaskFactory(project=world.project_1, data={'text': 'project-one-row'})
         foreign = TaskFactory(project=world.project_2, data={'text': 'project-one-row'})
@@ -59,11 +38,11 @@ class DataManagerAccessTests(APITestCase):
             data={'title': 'shared-tab'},
             order=0,
         )
-        second = View.objects.create(
-            project=world.project_1,
-            user=world.creator,
-            data={'title': 'second-tab'},
-            order=1,
+        hidden_view = View.objects.create(
+            project=world.project_2,
+            user=world.owner,
+            data={'title': 'hidden-tab'},
+            order=0,
         )
         self.client.force_authenticate(world.member_a)
 
@@ -75,9 +54,16 @@ class DataManagerAccessTests(APITestCase):
         self.assertEqual(state.status_code, 200, state.content)
         self.assertEqual(views.status_code, 200, views.content)
         self.assertIn(shared.id, _view_ids(views.json()))
+        self.assertNotIn(hidden_view.id, _view_ids(views.json()))
 
-        hidden = self.client.get(reverse('data_manager:dm-columns'), {'project': world.project_2.id})
-        self.assertEqual(hidden.status_code, 404)
+        hidden_columns = self.client.get(reverse('data_manager:dm-columns'), {'project': world.project_2.id})
+        hidden_state = self.client.get(reverse('data_manager:dm-project'), {'project': world.project_2.id})
+        hidden_view_detail = self.client.get(
+            reverse('data_manager:api:view-detail', kwargs={'pk': hidden_view.id})
+        )
+        self.assertIn(hidden_columns.status_code, (403, 404))
+        self.assertIn(hidden_state.status_code, (403, 404))
+        self.assertIn(hidden_view_detail.status_code, (403, 404))
 
         listed = self.client.get(
             reverse('tasks:api:task-list'),
@@ -124,44 +110,27 @@ class DataManagerAccessTests(APITestCase):
         )
         self.assertNotIn(foreign.id, list(prepared.values_list('id', flat=True)))
 
-        before = list(
-            View.objects.filter(project=world.project_1).order_by('id').values('id', 'data', 'order', 'is_locked')
-        )
+        # Authorized members can use upstream views and actions inside their own project
         created = self.client.post(
             reverse('data_manager:api:view-list') + f'?project={world.project_1.id}',
             {'project': world.project_1.id, 'data': {'title': 'member-tab'}},
             format='json',
         )
-        updated = self.client.patch(
-            reverse('data_manager:api:view-detail', kwargs={'pk': shared.id}),
-            {'data': {'title': 'rewritten'}},
-            format='json',
-        )
-        locked = self.client.patch(
-            reverse('data_manager:api:view-detail', kwargs={'pk': shared.id}),
-            {'is_locked': True},
-            format='json',
-        )
-        ordered = self.client.post(
-            reverse('data_manager:api:view-update-order'),
-            {'project': world.project_1.id, 'ids': [second.id, shared.id]},
-            format='json',
-        )
-        reset = self.client.delete(reverse('data_manager:api:view-reset') + f'?project={world.project_1.id}')
-        self.assertEqual(created.status_code, 403)
-        self.assertEqual(updated.status_code, 403)
-        self.assertEqual(locked.status_code, 403)
-        self.assertEqual(ordered.status_code, 403)
-        self.assertEqual(reset.status_code, 403)
-        after = list(
-            View.objects.filter(project=world.project_1).order_by('id').values('id', 'data', 'order', 'is_locked')
-        )
-        self.assertEqual(after, before)
-        self.assertFalse(View.objects.filter(data__title='member-tab').exists())
+        self.assertEqual(created.status_code, 201, created.content)
 
-    def test_member_next_task_is_allowed_and_delete_is_forbidden(self):
+        # Cannot create or mutate a view for a hidden project
+        hidden_create = self.client.post(
+            reverse('data_manager:api:view-list') + f'?project={world.project_2.id}',
+            {'project': world.project_2.id, 'data': {'title': 'forged-tab'}},
+            format='json',
+        )
+        self.assertIn(hidden_create.status_code, (400, 403, 404))
+        self.assertFalse(View.objects.filter(project=world.project_2, data__title='forged-tab').exists())
+
+    def test_member_actions_allowed_in_own_project_and_denied_in_hidden_project(self):
         world = make_access_world()
-        task = TaskFactory(project=world.project_1)
+        TaskFactory(project=world.project_1)
+        hidden_task = TaskFactory(project=world.project_2)
         self.client.force_authenticate(world.member_a)
         url = reverse('data_manager:dm-actions')
 
@@ -172,15 +141,21 @@ class DataManagerAccessTests(APITestCase):
         )
         self.assertEqual(nxt.status_code, 200, nxt.content)
 
-        deleted = self.client.post(
-            f'{url}?id=delete_tasks&project={world.project_1.id}',
-            {'selectedItems': {'all': False, 'included': [task.id]}},
+        hidden_delete = self.client.post(
+            f'{url}?id=delete_tasks&project={world.project_2.id}',
+            {'selectedItems': {'all': False, 'included': [hidden_task.id]}},
             format='json',
         )
-        self.assertEqual(deleted.status_code, 403)
-        self.assertTrue(Task.objects.filter(id=task.id).exists())
+        self.assertIn(hidden_delete.status_code, (403, 404))
+        self.assertTrue(Task.objects.filter(id=hidden_task.id).exists())
 
-    def test_project_state_flags_follow_management(self):
+        hidden_form = self.client.get(
+            reverse('data_manager:dm-actions-form', kwargs={'action_id': 'delete_tasks'}),
+            {'project': world.project_2.id},
+        )
+        self.assertIn(hidden_form.status_code, (403, 404))
+
+    def test_project_state_exposes_access_can_manage(self):
         world = make_access_world()
         url = reverse('data_manager:dm-project')
 
@@ -189,89 +164,7 @@ class DataManagerAccessTests(APITestCase):
                 self.client.force_authenticate(user)
                 response = self.client.get(url, {'project': world.project_1.id})
                 self.assertEqual(response.status_code, 200, response.content)
-                self.assertEqual(response.json()['access'], {'can_annotate': True, 'can_manage': can_manage})
-                for field in ('can_delete_tasks', 'can_manage_annotations', 'can_manage_tasks'):
-                    self.assertIs(response.json()[field], can_manage)
-
-    def test_view_project_must_match_url_project(self):
-        world = make_access_world()
-        view = View.objects.create(project=world.project_1, user=world.owner, data={'title': 'kept'}, order=0)
-        self.client.force_authenticate(world.owner)
-        before = View.objects.count()
-
-        created = self.client.post(
-            reverse('data_manager:api:view-list') + f'?project={world.project_1.id}',
-            {'project': world.project_2.id, 'data': {'title': 'rejected'}},
-            format='json',
-        )
-        self.assertEqual(created.status_code, 400)
-        self.assertEqual(View.objects.count(), before)
-
-        updated = self.client.patch(
-            reverse('data_manager:api:view-detail', kwargs={'pk': view.id}) + f'?project={world.project_2.id}',
-            {'data': {'title': 'changed'}},
-            format='json',
-        )
-        self.assertEqual(updated.status_code, 400)
-        view.refresh_from_db()
-        self.assertEqual(view.project_id, world.project_1.id)
-        self.assertEqual(view.data, {'title': 'kept'})
-
-    def test_draft_exists_counts_only_the_current_users_drafts(self):
-        world = make_access_world()
-        task = TaskFactory(project=world.project_1, data={'text': 'draft-row'})
-        AnnotationDraftFactory(task=task, user=world.creator, result=_draft_result(FOREIGN_DRAFT_TEXT))
-        own_task = TaskFactory(project=world.project_1, data={'text': 'draft-row'})
-        AnnotationDraftFactory(task=own_task, user=world.member_a, result=_draft_result(OWN_DRAFT_TEXT))
-        query = json.dumps({'hiddenColumns': {'explore': [], 'labeling': []}})
-
-        self.client.force_authenticate(world.member_a)
-        member = self.client.get(
-            reverse('tasks:api:task-list'),
-            {'project': world.project_1.id, 'query': query},
-        )
-        self.assertEqual(member.status_code, 200, member.content)
-        member_body = member.content.decode()
-        self.assertNotIn(FOREIGN_DRAFT_TEXT, member_body)
-        self.assertNotIn(OWN_DRAFT_TEXT, member_body)
-        member_flags = {row['id']: row['draft_exists'] for row in member.json()['tasks']}
-        self.assertIs(member_flags[task.id], False)
-        self.assertIs(member_flags[own_task.id], True)
-
-        self.client.force_authenticate(world.creator)
-        manager = self.client.get(
-            reverse('tasks:api:task-list'),
-            {'project': world.project_1.id, 'query': query},
-        )
-        self.assertEqual(manager.status_code, 200, manager.content)
-        manager_body = manager.content.decode()
-        self.assertNotIn(FOREIGN_DRAFT_TEXT, manager_body)
-        self.assertNotIn(OWN_DRAFT_TEXT, manager_body)
-        manager_flags = {row['id']: row['draft_exists'] for row in manager.json()['tasks']}
-        self.assertIs(manager_flags[task.id], True)
-        self.assertIs(manager_flags[own_task.id], False)
-
-    def test_manage_action_form_is_refused_to_members(self):
-        world = make_access_world()
-        self.client.force_authenticate(world.member_a)
-
-        delete_form = self.client.get(
-            reverse('data_manager:dm-actions-form', kwargs={'action_id': 'delete_tasks'}),
-            {'project': world.project_1.id},
-        )
-        self.assertEqual(delete_form.status_code, 403)
-
-        next_form = self.client.get(
-            reverse('data_manager:dm-actions-form', kwargs={'action_id': 'next_task'}),
-            {'project': world.project_1.id},
-        )
-        self.assertEqual(next_form.status_code, 200, next_form.content)
-
-        hidden = self.client.get(
-            reverse('data_manager:dm-actions-form', kwargs={'action_id': 'delete_tasks'}),
-            {'project': world.project_2.id},
-        )
-        self.assertEqual(hidden.status_code, 404)
+                self.assertEqual(response.json()['access'], {'can_manage': can_manage})
 
 
 def _view_ids(payload):

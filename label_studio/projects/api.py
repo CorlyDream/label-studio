@@ -28,7 +28,6 @@ from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiRespo
 from fsm.serializer_fields import fsm_state_fields_enabled
 from label_studio_sdk.label_interface.interface import LabelInterface
 from ml.serializers import MLBackendSerializer
-from projects.action_permissions import ensure_project_manage
 from projects.functions.next_task import get_next_task
 from projects.functions.search import search_projects
 from projects.functions.stream_history import (
@@ -96,45 +95,6 @@ class ProjectImportJobListPagination(PageNumberPagination):
 class ProjectFilterSet(FilterSet):
     ids = NumberInFilter(field_name='id', lookup_expr='in')
     title = CharFilter(field_name='title', lookup_expr='icontains')
-
-
-def _requested_project_ids(request):
-    """Parse the explicit ``ids`` filter. Invalid tokens are not visible projects."""
-    requested = []
-    for value in request.query_params.getlist('ids'):
-        for part in str(value).split(','):
-            part = part.strip()
-            if not part:
-                continue
-            try:
-                requested.append(int(part))
-            except ValueError:
-                raise NotFound()
-    return requested
-
-
-def projects_visible_on_request(request):
-    """Return projects this user can see. Does not interpret the ``ids`` query parameter."""
-    from projects.access import visible_projects
-
-    visible = visible_projects(request.user)
-    return Project.objects.filter(id__in=visible.values('pk'))
-
-
-def reject_hidden_project_ids(request, projects):
-    """404 the whole list when any explicit ``ids`` value is not visible.
-
-    Only the project list and the project counts list filter on ``ids``. Detail routes
-    must not call this, so a visible project stays reachable when the query string
-    also names a hidden id.
-    """
-    requested = _requested_project_ids(request)
-    if not requested:
-        return projects
-    found = set(projects.filter(id__in=requested).values_list('id', flat=True))
-    if any(project_id not in found for project_id in requested):
-        raise NotFound()
-    return projects
 
 
 @method_decorator(
@@ -223,7 +183,9 @@ class ProjectListAPI(generics.ListCreateAPIView):
         fields = self.get_requested_fields(serializer)
         sparse_fields = self.get_sparse_fields()
         filter = serializer.validated_data.get('filter')
-        projects = reject_hidden_project_ids(self.request, projects_visible_on_request(self.request)).order_by(
+        from projects.access import visible_projects
+
+        projects = Project.objects.filter(id__in=visible_projects(self.request.user).values('pk')).order_by(
             F('pinned_at').desc(nulls_last=True), '-created_at'
         )
         search = serializer.validated_data.get('search')
@@ -264,22 +226,13 @@ class ProjectListAPI(generics.ListCreateAPIView):
         return context
 
     def create(self, request, *args, **kwargs):
-        data = request.data.copy()
-        if hasattr(data, '_mutable'):
-            data._mutable = True
-        data.pop('created_by', None)
-        data.pop('organization', None)
-        serializer = self.get_serializer(data=data)
-        serializer.is_valid(raise_exception=True)
-        self.perform_create(serializer)
-        headers = self.get_success_headers(serializer.data)
-        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
-
-    def perform_create(self, ser):
         from projects.access import can_create_project
 
-        if not can_create_project(self.request.user):
+        if not can_create_project(request.user):
             raise PermissionDenied()
+        return super(ProjectListAPI, self).create(request, *args, **kwargs)
+
+    def perform_create(self, ser):
         try:
             ser.save(organization=self.request.user.active_organization, created_by=self.request.user)
         except IntegrityError as e:
@@ -326,9 +279,14 @@ class ProjectCountsListAPI(generics.ListAPIView):
         serializer = GetFieldsSerializer(data=self.request.query_params)
         serializer.is_valid(raise_exception=True)
         fields = serializer.validated_data.get('include')
-        projects = ProjectManager.with_counts_annotate(
-            reject_hidden_project_ids(self.request, projects_visible_on_request(self.request)), fields=fields
-        ).order_by(F('pinned_at').desc(nulls_last=True), '-created_at')
+        from projects.access import visible_projects
+
+        # Same order as ProjectListAPI: paginating an unordered queryset returns unstable pages.
+        projects = (
+            Project.objects.with_counts(fields=fields)
+            .filter(id__in=visible_projects(self.request.user).values('pk'))
+            .order_by(F('pinned_at').desc(nulls_last=True), '-created_at')
+        )
 
         # Only annotate FSM state for UI/API consumption when FSM state fields are enabled
         if fsm_state_fields_enabled():
@@ -455,10 +413,14 @@ class ProjectAPI(generics.RetrieveUpdateDestroyAPIView):
     redirect_kwarg = 'pk'
 
     def get_queryset(self):
+        from projects.access import visible_projects
+
         serializer = GetFieldsSerializer(data=self.request.query_params)
         serializer.is_valid(raise_exception=True)
         fields = serializer.validated_data.get('include')
-        projects = ProjectManager.with_counts_annotate(projects_visible_on_request(self.request), fields=fields)
+        projects = Project.objects.with_counts(fields=fields).filter(
+            id__in=visible_projects(self.request.user).values('pk')
+        )
 
         # Only annotate FSM state for UI/API consumption when FSM state fields are enabled
         if fsm_state_fields_enabled():
@@ -471,11 +433,17 @@ class ProjectAPI(generics.RetrieveUpdateDestroyAPIView):
 
     @api_webhook_for_delete(WebhookAction.PROJECT_DELETED)
     def delete(self, request, *args, **kwargs):
+        from projects.access import require_project_manage
+
+        require_project_manage(request.user, self.get_object())
         return super(ProjectAPI, self).delete(request, *args, **kwargs)
 
     @api_webhook(WebhookAction.PROJECT_UPDATED)
     def patch(self, request, *args, **kwargs):
+        from projects.access import require_project_manage
+
         project = self.get_object()
+        require_project_manage(request.user, project)
         label_config = self.request.data.get('label_config')
 
         # config changes can break view, so we need to reset them
@@ -495,6 +463,9 @@ class ProjectAPI(generics.RetrieveUpdateDestroyAPIView):
     @extend_schema(exclude=True)
     @api_webhook(WebhookAction.PROJECT_UPDATED)
     def put(self, request, *args, **kwargs):
+        from projects.access import require_project_manage
+
+        require_project_manage(request.user, self.get_object())
         return super(ProjectAPI, self).put(request, *args, **kwargs)
 
 
@@ -519,9 +490,6 @@ class ProjectNextTaskAPI(generics.RetrieveAPIView):
     serializer_class = TaskWithAnnotationsAndPredictionsAndDraftsSerializer
     queryset = Project.objects.all()
 
-    def get_queryset(self):
-        return projects_visible_on_request(self.request)
-
     def get(self, request, *args, **kwargs):
         project = self.get_object()
         dm_queue = filters_ordering_selected_items_exist(request.data)
@@ -545,9 +513,6 @@ class ProjectNextTaskAPI(generics.RetrieveAPIView):
 class LabelStreamHistoryAPI(generics.RetrieveAPIView):
     permission_required = all_permissions.tasks_view
     queryset = Project.objects.all()
-
-    def get_queryset(self):
-        return projects_visible_on_request(self.request)
 
     def get(self, request, *args, **kwargs):
         project = self.get_object()
@@ -667,9 +632,6 @@ class ProjectSummaryAPI(generics.RetrieveAPIView):
     permission_required = all_permissions.projects_view
     queryset = ProjectSummary.objects.all()
 
-    def get_queryset(self):
-        return ProjectSummary.objects.filter(project__in=projects_visible_on_request(self.request))
-
     @extend_schema(exclude=True)
     def get(self, *args, **kwargs):
         return super(ProjectSummaryAPI, self).get(*args, **kwargs)
@@ -713,9 +675,7 @@ class _ProjectImportJobMixin(GetParentObjectMixin):
         return Project.objects.for_user(self.request.user)
 
     def get_queryset(self):
-        project = self.parent_object
-        ensure_project_manage(self.request.user, project)
-        return super().get_queryset().filter(project=project)
+        return super().get_queryset().filter(project=self.parent_object)
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -1066,14 +1026,8 @@ class ProjectTaskListAPI(GetParentObjectMixin, generics.ListCreateAPIView, gener
         else:
             raise Http404
 
-    def _manageable_project(self):
-        """Resolve the URL project; 404 when hidden, 403 when visible but not managed by the user."""
-        project = generics.get_object_or_404(Project.objects.all(), pk=self.kwargs['pk'])
-        ensure_project_manage(self.request.user, project)
-        return project
-
     def delete(self, request, *args, **kwargs):
-        project = self._manageable_project()
+        project = self.parent_object
         task_ids = list(Task.objects.filter(project=project).values('id'))
         Task.delete_tasks_without_signals(Task.objects.filter(project=project))
         logger.info(f'calling reset project_id={project.id} ProjectTaskListAPI.delete()')
@@ -1086,8 +1040,6 @@ class ProjectTaskListAPI(GetParentObjectMixin, generics.ListCreateAPIView, gener
 
     @extend_schema(exclude=True)
     def post(self, *args, **kwargs):
-        # Creating a task is a management action; check before any body is parsed into a Task.
-        self._manageable_project()
         return super(ProjectTaskListAPI, self).post(*args, **kwargs)
 
     def get_serializer_context(self):
@@ -1159,9 +1111,6 @@ class ProjectSampleTask(generics.RetrieveAPIView):
     permission_required = all_permissions.projects_view
     serializer_class = ProjectSerializer
 
-    def get_queryset(self):
-        return projects_visible_on_request(self.request)
-
     def post(self, request, *args, **kwargs):
         label_config = self.request.data.get('label_config')
         include_annotation_and_prediction = self.request.data.get('include_annotation_and_prediction', False)
@@ -1199,7 +1148,7 @@ class ProjectModelVersions(generics.RetrieveAPIView):
     permission_required = all_permissions.projects_view
 
     def get_queryset(self):
-        return projects_visible_on_request(self.request)
+        return Project.objects.filter(organization=self.request.user.active_organization)
 
     def get(self, request, *args, **kwargs):
         project = self.get_object()
@@ -1256,9 +1205,6 @@ class ProjectModelVersions(generics.RetrieveAPIView):
 class ProjectAnnotatorsAPI(generics.RetrieveAPIView):
     permission_required = all_permissions.projects_view
     queryset = Project.objects.all()
-
-    def get_queryset(self):
-        return projects_visible_on_request(self.request)
 
     def get(self, request, *args, **kwargs):
         project = self.get_object()

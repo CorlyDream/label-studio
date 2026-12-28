@@ -1,6 +1,8 @@
 import logging
 
 from core.permissions import ViewClassPermission, all_permissions
+from core.utils.common import load_func
+from django.conf import settings
 from django.db.models import CharField, Count, Prefetch, Q
 from django.db.models.functions import Cast
 from django.utils.decorators import method_decorator
@@ -13,8 +15,9 @@ from labels_manager.serializers import (
     LabelLinkSerializer,
     LabelSerializer,
 )
-from projects.access import manageable_project_filter, visible_projects
+from projects.access import visible_projects
 from rest_framework import views, viewsets
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from webhooks.utils import api_webhook, api_webhook_for_delete
@@ -100,7 +103,6 @@ class LabelAPI(viewsets.ModelViewSet):
     permission_required = ViewClassPermission(
         GET=all_permissions.labels_view,
         POST=all_permissions.labels_create,
-        PUT=all_permissions.labels_change,
         PATCH=all_permissions.labels_change,
         DELETE=all_permissions.labels_delete,
     )
@@ -114,8 +116,20 @@ class LabelAPI(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user, organization=self.request.user.active_organization)
 
+    def _ensure_no_hidden_links(self, label):
+        visible_ids = visible_projects(self.request.user).values('pk')
+        if LabelLink.objects.filter(label_id=label.pk).exclude(project_id__in=visible_ids).exists():
+            raise PermissionDenied('Cannot modify a label linked to inaccessible projects.')
+
+    def perform_update(self, serializer):
+        self._ensure_no_hidden_links(serializer.instance)
+        super().perform_update(serializer)
+
+    def perform_destroy(self, instance):
+        self._ensure_no_hidden_links(instance)
+        super().perform_destroy(instance)
+
     def get_queryset(self):
-        """Labels linked to a project the requester can open, with only those links attached."""
         user = self.request.user
         visible = visible_projects(user)
         return (
@@ -216,13 +230,11 @@ class LabelLinkAPI(viewsets.ModelViewSet):
     permission_required = ViewClassPermission(
         GET=all_permissions.labels_view,
         POST=all_permissions.labels_create,
-        PUT=all_permissions.labels_change,
         PATCH=all_permissions.labels_change,
         DELETE=all_permissions.labels_delete,
     )
 
     def get_queryset(self):
-        """Links of projects the requester can open; a hidden project's links are never listed."""
         return (
             LabelLink.objects.filter(
                 label__organization=self.request.user.active_organization,
@@ -269,23 +281,22 @@ class LabelBulkUpdateAPI(views.APIView):
     permission_required = all_permissions.labels_change
 
     def post(self, request):
-        serializer = LabelBulkUpdateSerializer(data=request.data, context={'request': request})
+        serializer = LabelBulkUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        # The serializer's project field already ran ensure_project_manage (404 hidden, 403 not a manager).
         project = serializer.validated_data['project']
-        user = self.request.user
-        manageable = None
+        project_ids = None
         if project is not None:
             self.check_object_permissions(self.request, project)
         else:
-            # Without a project the rewrite is limited to projects the requester manages.
-            manageable = visible_projects(user).filter(manageable_project_filter(user)).values('pk')
+            # Without `project`, only touch projects this user can access (FIT-3296),
+            # resolved in one query instead of a per-project object check.
+            project_ids = load_func(settings.ACCESSIBLE_PROJECTS_FUNCTION)(self.request.user).values('id')
 
         updated_count = bulk_update_label(
             old_label=serializer.validated_data['old_label'],
             new_label=serializer.validated_data['new_label'],
-            organization=user.active_organization,
+            organization=self.request.user.active_organization,
             project=project,
-            projects=manageable,
+            project_ids=project_ids,
         )
         return Response({'annotations_updated': updated_count})

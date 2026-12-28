@@ -4,12 +4,11 @@ from core.permissions import all_permissions
 from django.db.models import CharField, Q, Value
 from django.db.models.functions import Concat
 from drf_spectacular.utils import extend_schema
-from projects.access import project_member_users
-from projects.action_permissions import ensure_project_manage
+from projects.access import can_access_project, project_member_users, require_project_manage
 from projects.membership import grant_project_member, revoke_project_member
 from projects.models import Project, ProjectMember
 from rest_framework import serializers, status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.generics import GenericAPIView, get_object_or_404
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
@@ -78,7 +77,7 @@ class ProjectMemberWriteSerializer(serializers.Serializer):
     Responsibility: tolerate ``role``, ``project``, and ``organization`` keys.
 
     Boundary: validated values are discarded. The URL supplies the only user
-    and project. Call ``ensure_project_manage`` before ``is_valid``.
+    and project. Call ``require_project_manage`` before ``is_valid``.
     """
 
     role = serializers.CharField(required=False, allow_blank=True)
@@ -101,13 +100,15 @@ class ProjectMemberSearchSerializer(serializers.Serializer):
 def _managed_project(request, pk):
     """Load the project and require management rights.
 
-    Responsibility: 404 a missing project, then ``ensure_project_manage``.
+    Responsibility: 404 a missing or hidden project, then ``require_project_manage``.
 
     Boundary: call this before any serializer read. A hidden project stays
     404. A visible project the user cannot manage is 403.
     """
     project = get_object_or_404(Project.objects.all(), pk=pk)
-    ensure_project_manage(request.user, project)
+    if not can_access_project(request.user, project):
+        raise NotFound()
+    require_project_manage(request.user, project)
     return project
 
 
@@ -262,7 +263,7 @@ class ProjectMemberListAPI(GenericAPIView):
 
     Responsibility: one row per user, with access source and timestamps.
 
-    Boundary: ``projects.change``. ``ensure_project_manage`` runs before the
+    Boundary: ``projects.change``. ``require_project_manage`` runs before the
     response is serialized. Disabled explicit members are included. Implicit
     managers are identities, not ``can_manage_project`` results.
     """
@@ -290,7 +291,7 @@ class ProjectMemberAvailableAPI(GenericAPIView):
 
     Responsibility: return id, display name, and email for candidates.
 
-    Boundary: ``projects.change``. ``ensure_project_manage`` runs before the
+    Boundary: ``projects.change``. ``require_project_manage`` runs before the
     search serializer is read. Reuses the organization member query. Does not
     create accounts or send invitations.
     """
@@ -318,7 +319,7 @@ class ProjectMemberGrantAPI(GenericAPIView):
 
     Responsibility: pass the URL user to ``grant_project_member``.
 
-    Boundary: ``projects.change``. ``ensure_project_manage`` runs before the
+    Boundary: ``projects.change``. ``require_project_manage`` runs before the
     body serializer is read. Role, project, and organization fields in the
     body are ignored.
     """
@@ -344,7 +345,7 @@ class ProjectMemberRevokeAPI(GenericAPIView):
 
     Responsibility: pass the URL user to ``revoke_project_member``.
 
-    Boundary: ``projects.change``. ``ensure_project_manage`` runs before any
+    Boundary: ``projects.change``. ``require_project_manage`` runs before any
     other work. Role, project, and organization fields in the body are
     ignored. A second delete of an already disabled member stays successful.
     """
@@ -368,7 +369,7 @@ class ProjectMemberAPI(ProjectMemberGrantAPI, ProjectMemberRevokeAPI):
     Responsibility: PUT enables that user and DELETE disables that user.
 
     Boundary: both methods require ``projects.change`` and call
-    ``ensure_project_manage`` before reading a serializer. DELETE ignores
+    ``require_project_manage`` before reading a serializer. DELETE ignores
     the body. The body cannot retarget the membership.
     """
 

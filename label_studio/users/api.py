@@ -7,7 +7,7 @@ from django import forms
 from django.utils.decorators import method_decorator
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
-from projects.action_permissions import ProjectActionPermission
+from projects.access import require_org_owner
 from projects.models import ProjectHotkeyPreference
 from rest_framework import generics, viewsets
 from rest_framework.authtoken.models import Token
@@ -164,29 +164,6 @@ class UserAPI(viewsets.ModelViewSet):
             return User.objects.none()
         return User.objects.filter(organizations=org)
 
-    def get_object(self):
-        """Load one user and check the declared action on a resolvable object.
-
-        Responsibility: PATCH of another account is ``PermissionDenied`` before
-        a self check can hide that account.
-
-        Boundary: PATCH checks the user row (``organizations.view``). GET and
-        organization-level write methods check the caller's active organization.
-        Avatar actions check the caller. Does not call ``user.has_perm``.
-        """
-        queryset = self.filter_queryset(self.get_queryset())
-        lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
-        obj = generics.get_object_or_404(queryset, **{self.lookup_field: self.kwargs[lookup_url_kwarg]})
-        if self.request.method == 'PATCH' and obj.pk != self.request.user.pk:
-            raise PermissionDenied()
-        if self.request.method == 'PATCH':
-            self.check_object_permissions(self.request, obj)
-        elif getattr(self, 'action', None) == 'avatar':
-            self.check_object_permissions(self.request, self.request.user)
-        else:
-            self.check_object_permissions(self.request, self.request.user.active_organization)
-        return obj
-
     @extend_schema(exclude=True)
     @action(detail=True, methods=['delete', 'post'], permission_required=all_permissions.avatar_any)
     def avatar(self, request, pk):
@@ -234,6 +211,7 @@ class UserAPI(viewsets.ModelViewSet):
         return super(UserAPI, self).list(request, *args, **kwargs)
 
     def create(self, request, *args, **kwargs):
+        require_org_owner(request.user, request.user.active_organization)
         return super(UserAPI, self).create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
@@ -270,9 +248,7 @@ class UserAPI(viewsets.ModelViewSet):
         if instance.has_organization:
             # created_by is SET_NULL: deleting the owner breaks organization administration irreversibly
             raise PermissionDenied('The organization owner cannot be deleted')
-        if not self.request.user.own_organization:
-            # Removing a member is owner-only (MemberHasOwnerPermission), hard delete must not be weaker
-            raise PermissionDenied('Only the organization owner can delete users')
+        require_org_owner(self.request.user, self.request.user.active_organization)
         super(UserAPI, self).perform_destroy(instance)
 
 
@@ -376,8 +352,7 @@ class UserStepUpAPI(APIView):
 class UserWhoAmIAPI(generics.RetrieveAPIView):
     parser_classes = (JSONParser, FormParser, MultiPartParser)
     queryset = User.objects.all()
-    permission_required = all_permissions.organizations_view
-    permission_classes = (IsAuthenticated, ProjectActionPermission)
+    permission_classes = (IsAuthenticated,)
     serializer_class = WhoAmIUserSerializer
 
     def get_object(self):
@@ -449,8 +424,7 @@ _hotkey_access_error_responses = {
     ),
 )
 class UserHotkeysAPI(APIView):
-    permission_required = all_permissions.organizations_view
-    permission_classes = [IsAuthenticated, ProjectActionPermission]
+    permission_classes = [IsAuthenticated]
     parser_classes = (JSONParser, FormParser, MultiPartParser)
 
     def get(self, request, *args, **kwargs):

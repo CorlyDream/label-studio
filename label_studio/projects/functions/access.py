@@ -12,9 +12,10 @@ def accessible_projects(user):
     project by project. LSE overrides it through `settings.ACCESSIBLE_PROJECTS_FUNCTION` with its role and
     workspace rules (project-list visibility).
     """
-    from projects.access import visible_projects
-
-    return visible_projects(user)
+    organization = user.active_organization
+    if organization is None or organization.has_deleted(user):
+        return Project.objects.none()
+    return Project.objects.filter(organization=organization)
 
 
 def filter_accessible(queryset, user, project_field='project'):

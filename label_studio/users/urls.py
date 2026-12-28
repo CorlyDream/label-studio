@@ -2,7 +2,6 @@
 
 from os.path import join
 
-from core.views import MappedAPIRootView
 from django.conf import settings
 from django.conf.urls import include
 from django.urls import path, re_path
@@ -12,7 +11,6 @@ from users import api, views
 from users.product_tours import api as product_tours_api
 
 router = routers.DefaultRouter()
-router.APIRootView = MappedAPIRootView
 router.register(r'users', api.UserAPI, basename='user')
 
 urlpatterns = [

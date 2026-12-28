@@ -11,77 +11,13 @@ from core.utils.io import read_yaml
 from django.conf import settings
 from drf_spectacular.utils import extend_schema
 from io_storages.serializers import ExportStorageSerializer, ImportStorageSerializer
-from projects.action_permissions import ensure_project_manage
 from projects.models import Project
 from rest_framework import generics, status
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
 logger = logging.getLogger(__name__)
-
-
-def _project_from_identifier(project_id):
-    """Resolve a project primary key from a storage payload.
-
-    Responsibility: find the project a storage write names before serializer
-    validation opens a connection.
-
-    Boundary: a missing or non-numeric id returns None so the serializer can
-    reject it. This does not check access.
-    """
-    if project_id in (None, ''):
-        return None
-    try:
-        return Project.objects.filter(pk=project_id).first()
-    except (TypeError, ValueError):
-        return None
-
-
-def _project_reassigned(data, current_project_id) -> bool:
-    """Return whether the payload moves a row to a different project.
-
-    Responsibility: detect a project change before validation or save.
-
-    Boundary: an omitted project field is not a change. A different id, an
-    empty value on a project-bound row, or a non-numeric id is a change.
-    This does not persist the row.
-    """
-    if not hasattr(data, '__contains__') or 'project' not in data:
-        return False
-    raw = data.get('project')
-    if raw in (None, ''):
-        return current_project_id is not None
-    try:
-        submitted = int(raw)
-    except (TypeError, ValueError):
-        return True
-    return submitted != current_project_id
-
-
-class StorageObjectPermissionMixin:
-    """Management gate for one storage row.
-
-    Responsibility: load a storage only after the caller may manage its project.
-
-    Boundary: a hidden project is ``NotFound``. A member who can annotate but
-    not manage is ``PermissionDenied``. ``request.user.project`` is set only
-    after the check succeeds, for the activity log. Does not call ``user.has_perm``.
-    """
-
-    def get_object(self):
-        queryset = self.filter_queryset(self.get_queryset())
-        lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
-        storage = generics.get_object_or_404(queryset, **{self.lookup_field: self.kwargs[lookup_url_kwarg]})
-        ensure_project_manage(self.request.user, storage.project)
-        self.request.user.project = storage.project
-        return storage
-
-    def update(self, request, *args, **kwargs):
-        storage = self.get_object()
-        if _project_reassigned(request.data, storage.project_id):
-            raise ValidationError('The project cannot be changed.')
-        return super().update(request, *args, **kwargs)
 
 
 class StorageCreateMixin:
@@ -90,12 +26,12 @@ class StorageCreateMixin:
         storage_id = request.data.get('id')
         if storage_id:
             storage = generics.get_object_or_404(self.serializer_class.Meta.model.objects.all(), pk=storage_id)
-            ensure_project_manage(request.user, storage.project)
-            request.user.project = storage.project
-        project = _project_from_identifier(request.data.get('project'))
-        if project is not None:
-            ensure_project_manage(request.user, project)
-            request.user.project = project
+            if not storage.has_permission(request.user):
+                raise PermissionDenied()
+        # Before is_valid()/validate_connection(): same project gate as validate + /files.
+        from io_storages.functions import check_storage_project_permission
+
+        check_storage_project_permission(request.user, request.data.get('project'))
         return super().create(request, *args, **kwargs)
 
 
@@ -114,8 +50,7 @@ class ImportStorageListAPI(StorageCreateMixin, generics.ListCreateAPIView):
             raise ValidationError('query parameter "project" is required')
 
         project = generics.get_object_or_404(Project, pk=project_pk)
-        ensure_project_manage(self.request.user, project)
-        self.request.user.project = project
+        self.check_object_permissions(self.request, project)
         StorageClass = self.serializer_class.Meta.model
         storages = StorageClass.objects.filter(project_id=project.id)
 
@@ -125,13 +60,12 @@ class ImportStorageListAPI(StorageCreateMixin, generics.ListCreateAPIView):
 
     def perform_create(self, serializer):
         project = serializer.validated_data.get('project')
-        if project is not None:
-            ensure_project_manage(self.request.user, project)
-            self.request.user.project = project
+        if project is not None and not project.has_permission(self.request.user):
+            raise PermissionDenied('You do not have permission to create storages for this project.')
         super().perform_create(serializer)
 
 
-class ImportStorageDetailAPI(StorageObjectPermissionMixin, generics.RetrieveUpdateDestroyAPIView):
+class ImportStorageDetailAPI(generics.RetrieveUpdateDestroyAPIView):
     """RUD storage by pk specified in URL"""
 
     permission_required = ViewClassPermission(
@@ -162,8 +96,7 @@ class ExportStorageListAPI(StorageCreateMixin, generics.ListCreateAPIView):
             raise ValidationError('query parameter "project" is required')
 
         project = generics.get_object_or_404(Project, pk=project_pk)
-        ensure_project_manage(self.request.user, project)
-        self.request.user.project = project
+        self.check_object_permissions(self.request, project)
         StorageClass = self.serializer_class.Meta.model
         storages = StorageClass.objects.filter(project_id=project.id)
 
@@ -173,9 +106,8 @@ class ExportStorageListAPI(StorageCreateMixin, generics.ListCreateAPIView):
 
     def perform_create(self, serializer):
         project = serializer.validated_data.get('project')
-        if project is not None:
-            ensure_project_manage(self.request.user, project)
-            self.request.user.project = project
+        if project is not None and not project.has_permission(self.request.user):
+            raise PermissionDenied('You do not have permission to create storages for this project.')
 
         # double check: not export storages don't validate connection in serializer,
         # just make another explicit check here, note: in this create API we have credentials in request.data
@@ -190,7 +122,7 @@ class ExportStorageListAPI(StorageCreateMixin, generics.ListCreateAPIView):
             storage.sync()
 
 
-class ExportStorageDetailAPI(StorageObjectPermissionMixin, generics.RetrieveUpdateDestroyAPIView):
+class ExportStorageDetailAPI(generics.RetrieveUpdateDestroyAPIView):
     """RUD storage by pk specified in URL"""
 
     permission_required = ViewClassPermission(
@@ -207,7 +139,7 @@ class ExportStorageDetailAPI(StorageObjectPermissionMixin, generics.RetrieveUpda
         return super(ExportStorageDetailAPI, self).put(request, *args, **kwargs)
 
 
-class ImportStorageSyncAPI(StorageObjectPermissionMixin, generics.GenericAPIView):
+class ImportStorageSyncAPI(generics.GenericAPIView):
     permission_required = ViewClassPermission(
         POST=all_permissions.storages_sync,
     )
@@ -235,7 +167,7 @@ class ImportStorageSyncAPI(StorageObjectPermissionMixin, generics.GenericAPIView
         return Response(self.serializer_class(storage).data)
 
 
-class ExportStorageSyncAPI(StorageObjectPermissionMixin, generics.GenericAPIView):
+class ExportStorageSyncAPI(generics.GenericAPIView):
     permission_required = ViewClassPermission(
         POST=all_permissions.storages_sync,
     )

@@ -78,35 +78,6 @@ def storage_directories_overlap(path_a: str, path_b: str) -> bool:
     return is_within_storage(left, right) or is_within_storage(right, left)
 
 
-def key_within_prefix(key: str, prefix: str) -> bool:
-    """Return whether an object key stays inside a cloud storage prefix.
-
-    Responsibility: decide if one object key is the prefix itself or a child of it.
-
-    Boundary: an empty prefix, a key or prefix containing ``..``, an absolute
-    key, or a key that leaves the prefix returns False. A sibling prefix such as
-    ``project-a-private`` is not inside ``project-a``. This does not sign a URL
-    or read the object.
-    """
-    if not isinstance(key, str) or not isinstance(prefix, str):
-        return False
-    if prefix.strip() == '' or key.strip() == '':
-        return False
-    key_text = key.replace('\\', '/')
-    prefix_text = prefix.replace('\\', '/')
-    if key_text.startswith('/') or prefix_text.startswith('/'):
-        return False
-    key_parts = [part for part in key_text.split('/') if part != '']
-    prefix_parts = [part for part in prefix_text.split('/') if part != '']
-    if not key_parts or not prefix_parts:
-        return False
-    if '..' in key_parts or '..' in prefix_parts:
-        return False
-    if len(key_parts) < len(prefix_parts):
-        return False
-    return key_parts[: len(prefix_parts)] == prefix_parts
-
-
 def project_local_files_resolver(project) -> Callable[[str], Optional[str]]:
     """Build the SDK converter's Local Storage resolver for exports of ``project``.
 

@@ -3,6 +3,7 @@
 from django.db.models import Q, QuerySet
 from organizations.models import Organization
 from projects.models import Project
+from rest_framework.exceptions import PermissionDenied
 from users.models import User
 
 
@@ -142,47 +143,40 @@ def can_create_project(user) -> bool:
     ).exists()
 
 
-def _annotation_project(annotation):
-    if annotation is None:
-        return None
-    if getattr(annotation, 'project_id', None):
-        return annotation.project
-    if getattr(annotation, 'task_id', None):
-        return annotation.task.project
-    return None
+def is_org_owner(user, organization) -> bool:
+    """Return whether ``user`` is the active owner of ``organization``.
 
+    Responsibility: organization-level ownership check for org writes and
+    unbound org resources.
 
-def can_modify_annotation(user, annotation) -> bool:
-    """Return whether the user may change or delete this submitted annotation.
-
-    Responsibility: project-level write rights for submitted annotations.
-
-    Boundary: any user who can access the annotation's project may modify or
-    delete it, regardless of original authorship. Users outside the project,
-    including staff and superusers without access, are denied.
+    Boundary: requires an active account, ``user.active_organization_id == organization.id``,
+    ``organization.created_by_id == user.id``, and a non-deleted
+    ``OrganizationMember``. ``is_staff`` and ``is_superuser`` are not sufficient.
     """
-    project = _annotation_project(annotation)
-    if project is None:
+    if organization is None or getattr(organization, 'pk', None) is None:
         return False
-    return can_access_project(user, project)
-
-
-def draft_visible_to(user, draft) -> bool:
-    """Return whether this draft's contents may be shown to the user.
-
-    Responsibility: personal draft visibility, not annotation or project
-    management rights.
-
-    Boundary: true only for the draft's author, and only when that user can
-    access the draft's project. Managers and other members cannot read someone
-    else's draft. The draft stays hidden when the project is not visible,
-    including when the account or organization membership does not qualify.
-    """
-    if draft is None or getattr(draft, 'user_id', None) != getattr(user, 'id', None):
+    if not _account_can_use_active_organization(user):
         return False
-    if not getattr(draft, 'task_id', None):
+    if user.active_organization_id != organization.pk:
         return False
-    return can_access_project(user, draft.task.project)
+    return Organization.objects.filter(
+        pk=organization.pk,
+        created_by_id=user.id,
+        organizationmember__user_id=user.id,
+        organizationmember__deleted_at__isnull=True,
+    ).exists()
+
+
+def require_org_owner(user, organization) -> None:
+    """Raise ``PermissionDenied`` unless ``user`` owns ``organization``."""
+    if not is_org_owner(user, organization):
+        raise PermissionDenied()
+
+
+def require_project_manage(user, project) -> None:
+    """Raise ``PermissionDenied`` unless ``user`` can manage ``project``."""
+    if not can_manage_project(user, project):
+        raise PermissionDenied()
 
 
 def project_member_users(project) -> QuerySet:
