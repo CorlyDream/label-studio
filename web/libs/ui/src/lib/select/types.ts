@@ -1,4 +1,5 @@
-import type { FC, ReactNode } from "react";
+import type { ControlSize } from "../../ds-manifest/control-sizes";
+import type { FC, ReactElement, ReactNode, HTMLAttributes, UIEventHandler } from "react";
 
 export type SelectOptionData<T = any> = {
   value: T;
@@ -45,6 +46,8 @@ export type OptionProps = {
   leadingIcon?: ReactNode;
   /** Applies a persistent emphasis treatment to the option. */
   highlighted?: boolean;
+  /** A row to read: no control, no selection state, nothing to activate. */
+  displayOnly?: boolean;
 };
 
 type ExtractStructOption<T> = T extends SelectOptionData ? T["value"] : never;
@@ -70,15 +73,24 @@ export type SelectProps<T, A extends SelectOption<T>[]> = {
   validate?: any;
   required?: boolean;
   skip?: boolean;
-  labelProps?: any;
   placeholder?: ReactNode;
   triggerClassName?: string;
   contentClassName?: string;
+  /** Attributes on the portaled option panel, including explicit viewer theme propagation. */
+  contentProps?: Omit<HTMLAttributes<HTMLDivElement>, "children" | "className"> & {
+    "data-theme"?: "light" | "dark";
+    "data-color-scheme"?: "light" | "dark";
+  };
   ghost?: boolean;
   width?: string;
   icon?: any;
   fieldProps?: any;
+  /** @deprecated Use `invalid`. */
   error?: boolean;
+  /** Draws the error state and sets `aria-invalid` on the trigger. */
+  invalid?: boolean;
+  /** Fires when the trigger loses focus, for form libraries that validate on blur. */
+  onBlur?: (event: React.FocusEvent<HTMLButtonElement>) => void;
   autoSelectFirst?: boolean;
   searchable?: boolean;
   /** Allow a search value that does not match an option to be selected as a new option. */
@@ -104,23 +116,50 @@ export type SelectProps<T, A extends SelectOption<T>[]> = {
   footer?: ReactNode;
   multiple?: boolean;
   /**
+   * With `multiple`, picks stay pending until the Apply button in the footer is clicked: `onChange` fires once,
+   * with the full list, on Apply. Closing without Apply discards the pending picks. Ignored without `multiple`.
+   * The Apply button's test id is `${dataTestid}-apply`, or `select-apply` without `dataTestid`.
+   */
+  requireApply?: boolean;
+  /**
    * In multiple mode, hide the checkbox at the start of every row. The row still toggles on click and a picked
    * row keeps the selected background and `aria-selected`, so a custom row only has to render its own controls.
    */
   optionCheckbox?: boolean;
   disabled?: boolean;
   /**
-   * When true, the trigger stays enabled so the dropdown can open for inspection,
-   * but option selection and bulk actions (Select all / group All/None) are blocked.
-   * Distinct from `disabled`, which greys out the trigger and prevents opening.
-   * Search remains available when `searchable` is set.
+   * `true`: the trigger stays enabled so the dropdown can open for inspection, but option selection and bulk
+   * actions (Select all / group All/None) are blocked; rows are dimmed and keep their selection state. Search
+   * remains available when `searchable` is set.
+   * `"display"`: the options are the values themselves, shown to read. Rows are at full contrast with no checkbox
+   * and no selection state, a click or Enter does nothing and `onChange` never fires. Compose it with
+   * `renderSelected` for the trigger, `optionRenderer` for the row and `listMeta` for a count.
+   * Both are distinct from `disabled`, which greys out the trigger and prevents opening.
    */
-  readOnly?: boolean;
+  readOnly?: boolean | "display";
+  /** First line of the scrolling list, e.g. a count: "9 skills", "1 of 20 skills". */
+  listMeta?: ReactNode;
+  /** Height cap of the list: px or a CSS length (default 300px). The virtual list takes a number. */
+  listMaxHeight?: number | string;
+  /** Shown when no option is left, replacing "No results found.". */
+  emptyLabel?: ReactNode;
+  /** Scroll events of the list, for infinite scroll. `event.target` is the element that scrolled. */
+  onListScroll?: UIEventHandler<HTMLDivElement>;
+  /** Test id of the search field (default `select-search-field`). */
+  searchTestId?: string;
   triggerProps?: any;
+  /** Replaces the trigger button with this element, e.g. a +N tile that opens a `readOnly="display"` list. */
+  trigger?: ReactElement;
   isInline?: boolean;
   isLoading?: boolean;
   dataTestid?: string;
-  size?: SelectSize | `${SelectSize}` | undefined;
+  size?: ControlSize | SelectSize | undefined;
+  /**
+   * How the trigger is drawn. `outlined` (default) is the field. `ghost` draws only the value, in the same box,
+   * padding and caret room with a transparent border, and never opens: a read-only value in a column of
+   * editable Selects, whose text and trailing content line up with theirs.
+   */
+  look?: "outlined" | "ghost";
   onSearch?: (value: string) => void;
   selectFirstIfEmpty?: boolean;
   renderSelected?: (selectedOptions?: A[number][], placeholder?: string) => React.ReactNode | string;

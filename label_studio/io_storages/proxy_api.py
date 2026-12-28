@@ -19,9 +19,19 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from tasks.models import Task
 
-from label_studio.io_storages.functions import get_storage_by_url, resolve_own_collection_export_storage
+from label_studio.io_storages.functions import (
+    get_storage_by_url,
+    resolve_import_storage_for_request,
+    resolve_own_collection_export_storage,
+)
 from label_studio.io_storages.localfiles.functions import key_within_prefix
-from label_studio.io_storages.utils import parse_bucket_uri, parse_range
+from label_studio.io_storages.s3.utils import storage_needs_own_keys
+from label_studio.io_storages.utils import (
+    DOCUMENT_SANDBOX_CSP,
+    is_sandboxed_document_type,
+    parse_bucket_uri,
+    parse_range,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -139,19 +149,19 @@ class ResolveStorageUriAPIMixin:
             )
             fileuri = unquote(fileuri)
 
-        # Try to find storage by URL
+        # Find an import storage that may serve this URI for this task/project: bucket match alone
+        # is not enough, the key must be under the storage prefix or referenced by the task/project.
         project = instance if isinstance(instance, Project) else instance.project
-        storage_objects = iter(project.get_all_import_storage_objects)
-        storage = get_storage_by_url(fileuri, storage_objects)
-        while storage is not None:
-            boundary = storage_key_boundary_response(storage, fileuri)
-            if boundary is None:
-                break
-            if boundary.status_code != status.HTTP_404_NOT_FOUND:
-                return boundary
-            # Several connections may share a bucket with different prefixes.
-            # Continue through that bucket's connections until the key is allowed.
-            storage = get_storage_by_url(fileuri, storage_objects)
+        import_storage = resolve_import_storage_for_request(fileuri, instance)
+        storage = import_storage
+        if not storage:
+            # Preserve 400 responses for unsafe cloud object keys (e.g. path traversal)
+            # before falling back to export storage or 404.
+            candidate = get_storage_by_url(fileuri, project.get_all_import_storage_objects)
+            if candidate is not None:
+                boundary = storage_key_boundary_response(candidate, fileuri)
+                if boundary is not None and boundary.status_code != status.HTTP_404_NOT_FOUND:
+                    return boundary
         if not storage:
             # Fall back to the project's own export targets: assets the project
             # produced (Data Collection submissions) live there and must still
@@ -162,7 +172,10 @@ class ResolveStorageUriAPIMixin:
             return Response(status=status.HTTP_404_NOT_FOUND)
         boundary = storage_key_boundary_response(storage, fileuri)
         if boundary is not None:
-            return boundary
+            # For an import storage already authorized via task/project reference,
+            # only reject unsafe keys (non-404), not cross-prefix referenced keys.
+            if import_storage is None or boundary.status_code != status.HTTP_404_NOT_FOUND:
+                return boundary
         # Not all storages support presigned URLs
         if not hasattr(storage, 'presign'):
             logger.error(f'Storage {storage} does not support presign URLs')
@@ -219,31 +232,37 @@ class ResolveStorageUriAPIMixin:
         bucket, key = split_streamer_uri(fileuri)
         content_type = mimetypes.guess_type(fileuri)[0] or 'application/octet-stream'
 
-        response = JsonResponse(
-            {
-                'action': 'proxy',
-                'storage_type': streamer_type,
-                'storage_id': storage.id,
-                'uri': fileuri,
-                'bucket': bucket,
-                'key': key,
-                'content_type': content_type,
-            }
-        )
+        payload = {
+            'action': 'proxy',
+            'storage_type': streamer_type,
+            'storage_id': storage.id,
+            'uri': fileuri,
+            'bucket': bucket,
+            'key': key,
+            'content_type': content_type,
+        }
+        if streamer_type == 's3' and not storage_needs_own_keys():
+            # The streamer can't tell cloud from self-hosted; without this field it refuses a storage with no keys.
+            payload['allow_ambient_credentials'] = True
+
+        response = JsonResponse(payload)
         response['X-Streamer-Action'] = 'delegate'
         return response
 
     def redirect_to_presign_url(
         self, fileuri: str, instance: Union[Task, Project], model_name: str, storage=None
     ) -> Response:
-        """Generate and redirect to a presigned URL for the given file URI"""
+        """Generate and redirect to a presigned URL for the given file URI.
+
+        ``storage`` is the storage resolve() authorized for this URI. It signs the URL itself:
+        instance.resolve_storage_uri() matches by bucket only, so with several storages on one
+        bucket it could sign with a different storage (other credentials, or presign disabled).
+        """
         try:
-            if storage is None:
-                resolved = instance.resolve_storage_uri(fileuri)
-            else:
-                # Keep the connection that passed the prefix boundary check;
-                # resolving through the instance would select by bucket again.
+            if storage is not None:
                 resolved = {'url': storage.generate_http_url(fileuri), 'presign_ttl': storage.presign_ttl}
+            else:
+                resolved = instance.resolve_storage_uri(fileuri)
         except Exception as exc:
             logger.error(f'Failed to resolve storage uri {fileuri} for {model_name} {instance.id}: {exc}')
             return Response(status=status.HTTP_404_NOT_FOUND)
@@ -442,6 +461,13 @@ class ResolveStorageUriAPIMixin:
 
             # Prepare response headers
             response = self.prepare_headers(response, metadata, request, project)
+
+            # The object is served from the app origin: a type the browser renders as a document
+            # would run its scripts with the viewer's session, so it gets the same sandbox as
+            # uploaded files. Media types the editor loads inline (images, audio, video, PDF) are
+            # left as is.
+            if is_sandboxed_document_type(response.headers.get('Content-Type')):
+                response.headers['Content-Security-Policy'] = DOCUMENT_SANDBOX_CSP
 
             # Process cached requests using ETag - with range-aware handling
             if settings.RESOLVER_PROXY_ENABLE_ETAG_CACHE and 'Range' not in request.headers:

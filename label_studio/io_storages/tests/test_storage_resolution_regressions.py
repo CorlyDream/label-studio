@@ -101,17 +101,26 @@ def test_existing_cloud_validation_preserves_redacted_credentials(model, route, 
     client = APIClient()
     client.force_authenticate(world.creator)
     cloud_client = SimpleNamespace(head_bucket=lambda **kwargs: {})
+    validated_credentials = []
 
-    with patch.object(model, 'get_client', return_value=cloud_client):
+    def fake_get_client(self, *args, **kwargs):
+        validated_credentials.append(
+            (self.aws_access_key_id, self.aws_secret_access_key, self.aws_session_token)
+        )
+        return cloud_client
+
+    with patch.object(model, 'get_client', autospec=True, side_effect=fake_get_client):
         response = client.post(reverse(f'storages:api:{route}'), payload, format='json')
 
     assert response.status_code == 200, response.content
+    expected_access_key = 'replacement-access-key' if credential_input == 'replacement' else 'stored-access-key'
+    assert validated_credentials
+    assert set(validated_credentials) == {(expected_access_key, 'stored-secret', 'stored-session-token')}
+    # Validating a connection must not persist unsubmitted edits back to the database.
     storage.refresh_from_db()
+    assert storage.aws_access_key_id == 'stored-access-key'
     assert storage.aws_secret_access_key == 'stored-secret'
     assert storage.aws_session_token == 'stored-session-token'
-    assert storage.aws_access_key_id == (
-        'replacement-access-key' if credential_input == 'replacement' else 'stored-access-key'
-    )
 
 
 @pytest.mark.django_db

@@ -141,6 +141,8 @@ def _draft_for_annotation_create(user, task, draft_id):
         summary='Get tasks list',
         description="""
     Retrieve a list of tasks with pagination for a specific view or project, by using filters and ordering.
+
+    To poll large projects, use `fields=status` (or `fields=results`) with a large `page_size` and `project` (not `view`: the filters stored on a view replace `query`). Always request `page=1` with a `query` filter on `filter:tasks:id` `greater` than the last id returned, and stop when a page comes back empty (the server may cap `page_size`, so a short page is not the end). Add `filter:tasks:updated_at` filters (`greater_or_equal` / `less`) to fetch only tasks changed in a time window; start each window slightly before the previous one ended and deduplicate by id, since timestamps are set before the write commits. Deleted tasks never appear in such a window. A page-number scan ends with a 404 for the page after the last. Servers without the presets treat `fields=status` / `fields=results` as `task_only`, which has no `annotations` key.
     """,
         parameters=[
             OpenApiParameter(name='view', type=OpenApiTypes.INT, location='query', description='View ID'),
@@ -154,10 +156,19 @@ def _draft_for_annotation_create(user, task, draft_id):
             OpenApiParameter(
                 name='fields',
                 type=OpenApiTypes.STR,
-                enum=['all', 'task_only'],
+                enum=['all', 'task_only', 'status', 'results'],
                 default='task_only',
                 location='query',
-                description='Set to "all" if you want to include annotations and predictions in the response',
+                description=(
+                    'Which task fields to return. Defaults to `task_only` (task fields, no annotations). '
+                    '`all` adds annotations, predictions, drafts and every Data Manager column. '
+                    '`status` returns only `id`, `created_at`, `updated_at` and per annotation `id`, `completed_by` (user id), '
+                    '`was_cancelled`, with `data` always `{}`. `results` adds task `data` and per annotation `created_at` and `result`. '
+                    '`status` and `results` allow larger pages (up to 5000 and 200 by default), return '
+                    '`total_annotations`/`total_predictions` on the first page only, and reject `review`. '
+                    '`results` resolves storage URIs like `all` does; pass `resolve_uri=false` to skip that when the raw '
+                    'URIs are enough'
+                ),
             ),
             OpenApiParameter(
                 name='review',
@@ -208,11 +219,13 @@ def _draft_for_annotation_create(user, task, draft_id):
                             'type': 'integer',
                         },
                         'total_annotations': {
-                            'description': 'Total number of annotations',
+                            'description': 'Total number of annotations. With `fields=status` or `fields=results`, '
+                            'returned on the first page only',
                             'type': 'integer',
                         },
                         'total_predictions': {
-                            'description': 'Total number of predictions',
+                            'description': 'Total number of predictions. With `fields=status` or `fields=results`, '
+                            'returned on the first page only',
                             'type': 'integer',
                         },
                     },
@@ -385,6 +398,8 @@ class TaskAPI(generics.RetrieveUpdateDestroyAPIView):
                 'updated_at',
                 'task_id',
                 'last_action',
+                'asked_dimensions',
+                'locked_answers',
             )
             if ordering == ANNOTATION_ORDERING_ID_DESC:
                 annotations_qs = order_annotations(annotations_qs)
@@ -1076,15 +1091,11 @@ class AnnotationAPI(generics.RetrieveUpdateDestroyAPIView):
         serializer.validated_data.pop('completed_by', None)
         # use updated instead of save to avoid duplicated signals
         Annotation.objects.filter(id=annotation.id).update(updated_by=self.request.user)
+        super().perform_update(serializer)
 
         task = annotation.task
         if ground_truth_changed and ground_truth:
             task.ensure_unique_groundtruth(annotation_id=annotation.id)
-        task.update_is_labeled()
-        task.save()  # refresh task metrics
-
-        super().perform_update(serializer)
-
         task.update_is_labeled()
         task.save(update_fields=['updated_at'])  # refresh task metrics
 
@@ -1195,13 +1206,17 @@ class AnnotationsListAPI(GetParentObjectMixin, generics.ListCreateAPIView):
         return super(AnnotationsListAPI, self).post(request, *args, **kwargs)
 
     def get_queryset(self):
-        task = generics.get_object_or_404(Task.objects.for_user(self.request.user), pk=self.kwargs.get('pk', 0))
-        return Annotation.objects.filter(Q(task=task) & Q(was_cancelled=False)).order_by('pk')
+        user = self.request.user
+        task = generics.get_object_or_404(Task.objects.for_user(user), pk=self.kwargs.get('pk', 0))
+        # list() never runs Annotation.has_permission: check the task, then filter rows the same way
+        if not task.has_permission(user):
+            raise PermissionDenied(f"You don't have permission for task {task.id}")
+        annotations = Annotation.objects.filter(Q(task=task) & Q(was_cancelled=False)).order_by('pk')
+        return Annotation.restrict_to_own_work(annotations, user, task.project)
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
-        # Only needed for annotation create/update validation; avoid parent_object
-        # permission checks on GET list (url_smoke expects annotator list = 200).
+        # Only needed for annotation create/update validation; GET checks the task in get_queryset.
         if self.request.method != 'GET':
             context['task'] = self.parent_object
         return context
@@ -1248,7 +1263,7 @@ class AnnotationsListAPI(GetParentObjectMixin, generics.ListCreateAPIView):
                 prediction = prediction.first()
                 prediction_ser = PredictionSerializer(prediction).data
             else:
-                logger.debug(f'User={self.request.user}: there are no predictions for task={task}')
+                logger.debug(f'User={self.request.user.id}: there are no predictions for task={task}')
                 prediction_ser = {}
             # serialize annotation
             extra_args.update({'prediction': prediction_ser, 'updated_by': user})
@@ -1267,15 +1282,17 @@ class AnnotationsListAPI(GetParentObjectMixin, generics.ListCreateAPIView):
             extra_args['draft_created_at'] = draft.created_at
 
         # create annotation
-        logger.debug(f'User={self.request.user}: save annotation')
+        logger.debug(f'User={self.request.user.id}: save annotation')
         annotation = ser.save(**extra_args)
 
-        logger.debug(f'Save activity for user={self.request.user}')
+        logger.debug(f'Save activity for user={self.request.user.id}')
+        # Only this column: a full-row save on every annotation contended with the row locks that concurrent
+        # annotation inserts take on the user through their foreign key (UTC-1813)
         self.request.user.activity_at = timezone.now()
-        self.request.user.save()
+        self.request.user.save(update_fields=['activity_at'])
 
         # Release task if it has been taken at work (it should be taken by the same user, or it makes sentry error
-        logger.debug(f'User={user} releases task={task}')
+        logger.debug(f'User={user.id} releases task={task}')
         task.release_lock(user)
 
         # if annotation created from draft - remove this draft
@@ -1283,7 +1300,7 @@ class AnnotationsListAPI(GetParentObjectMixin, generics.ListCreateAPIView):
             logger.debug(f'Remove draft {draft_id} after creating annotation {annotation.id}')
             self.delete_draft(draft_id, annotation.id)
 
-        if ground_truth:
+        if ground_truth or annotation.ground_truth:
             annotation.task.ensure_unique_groundtruth(annotation_id=annotation.id)
 
         fill_history_annotation(user, task, annotation)
@@ -1314,7 +1331,7 @@ class AnnotationDraftListAPI(generics.ListCreateAPIView):
         task = self.task
         annotation_id = self.kwargs.get('annotation_id')
         user = self.request.user
-        logger.debug(f'User {user} is going to create draft for task={task.id}, annotation={annotation_id}')
+        logger.debug(f'User {user.id} is going to create draft for task={task.id}, annotation={annotation_id}')
         ensure_project_visible(user, task.project)
         _reject_mismatched_parents(task, serializer.validated_data)
         # When an annotation_id is supplied in the URL, make sure the annotation still exists before

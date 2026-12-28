@@ -40,6 +40,8 @@ The labeling interface is the central configuration point for projects. This det
 
 For information on setting up the labeling interface, see [Labeling configuration](setup). 
 
+If your organization has [Interfaces](interfaces) enabled, a new project has no labeling setup until you choose one here: **Interfaces** or **Classic XML**. This choice can't be changed once it's saved. See [Create a project](setup_project#Create-a-project).
+
 ## Members
 
 Use this section to add and remove project members. You can only configure project members for public projects (meaning the project is not in your Personal Sandbox workspace). 
@@ -106,6 +108,9 @@ This field accepts HTML formatting, including iframes (click **Preview** to chec
 Enable **Show before labeling** to display a pop-up message to annotators when they enter the label stream. If disabled, users will need to click the **Show instructions** action at the bottom of the labeling interface. 
 
 The instructions do not pop-up when opening tasks individually from the Data Manager (Quick View). 
+
+!!! note
+    This is the **Basic Pop-up** instruction format. To train and assess annotators and reviewers with **Courses** instead, see [Instruction Format](courses_assign#Choose-the-instruction-format).
 
 </dd>
 
@@ -323,6 +328,9 @@ Use these settings to configure what options reviewers will see.
 Specify instructions to show the reviewers. This field accepts HTML formatting. 
 
 Enable **Show before reviewing** to display a pop-up message to reviewers when they enter the label stream. If disabled, users will need to click the **Show instructions** action at the bottom of the labeling interface.  
+
+!!! note
+    This is the **Basic Pop-up** instruction format. To train and assess annotators and reviewers with **Courses** instead, see [Instruction Format](courses_assign#Choose-the-instruction-format).
 
 </dd>
 

@@ -1,12 +1,11 @@
 import { observer } from "mobx-react";
-import { IconStar, IconStarOutline } from "@humansignal/icons";
+import { StarIcon } from "@humansignal/icons";
 import { Button, Tooltip } from "@humansignal/ui";
 import { cn } from "../../utils/bem";
 import "./GroundTruth.prefix.css";
 
 export const GroundTruth = observer(({ entity, disabled = false, size = "md" }) => {
   const title = entity.ground_truth ? "Unset this result as a ground truth" : "Set this result as a ground truth";
-  const IndicatorIcon = !entity.ground_truth ? IconStarOutline : IconStar;
 
   return (
     !entity.skipped &&
@@ -16,7 +15,7 @@ export const GroundTruth = observer(({ entity, disabled = false, size = "md" }) 
         <Tooltip alignment="top-left" title={title}>
           <Button
             size="small"
-            look="string"
+            look="ghost"
             className="!p-0"
             onClick={(ev) => {
               ev.preventDefault();
@@ -24,11 +23,9 @@ export const GroundTruth = observer(({ entity, disabled = false, size = "md" }) 
             }}
             data-testid="bottombar-ground-truth-button"
           >
-            <IndicatorIcon
-              className={cn("ground-truth")
-                .elem("indicator")
-                .mod({ active: entity.ground_truth, dark: true })
-                .toClassName()}
+            <StarIcon
+              weight={entity.ground_truth ? "fill" : "regular"}
+              className={cn("ground-truth").elem("indicator").mod({ active: entity.ground_truth }).toClassName()}
             />
           </Button>
         </Tooltip>

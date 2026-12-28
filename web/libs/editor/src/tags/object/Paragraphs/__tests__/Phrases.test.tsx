@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from "@testing-library/react";
 // @ts-ignore
 import { Phrases } from "../Phrases";
 import { getRoot } from "mobx-state-tree";
-import { FF_LSDV_E_278, FF_NER_SELECT_ALL, isFF } from "../../../../utils/feature-flags";
+import { FF_NER_SELECT_ALL, isFF } from "../../../../utils/feature-flags";
 
 const ff = mockFF();
 
@@ -14,7 +14,7 @@ const intersectionObserverMock = () => ({
 
 window.IntersectionObserver = mock().mockImplementation(intersectionObserverMock);
 
-const _origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
 const _origFocus = HTMLElement.prototype.focus;
 
 describe("Phrases Component", () => {
@@ -32,11 +32,8 @@ describe("Phrases Component", () => {
   });
 
   afterEach(() => {
-    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
-      value: _origScrollIntoView,
-      writable: true,
-      configurable: true,
-    });
+    if (originalScroll) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", originalScroll);
+    else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
     Object.defineProperty(HTMLElement.prototype, "focus", {
       value: _origFocus,
       writable: true,
@@ -86,7 +83,6 @@ describe("Phrases Component", () => {
   describe("Basic Rendering", () => {
     beforeEach(() => {
       ff.set({
-        [FF_LSDV_E_278]: true,
         [FF_NER_SELECT_ALL]: false,
       });
     });
@@ -123,7 +119,6 @@ describe("Phrases Component", () => {
   describe("Enhanced Annotation Functionality (FF_NER_SELECT_ALL)", () => {
     beforeEach(() => {
       ff.set({
-        [FF_LSDV_E_278]: true,
         [FF_NER_SELECT_ALL]: true,
       });
     });
@@ -281,7 +276,6 @@ describe("Phrases Component", () => {
 
       it("does not call seekToPhrase when feature flag is off", () => {
         ff.set({
-          [FF_LSDV_E_278]: true,
           [FF_NER_SELECT_ALL]: false,
         });
 

@@ -9,7 +9,7 @@
  * wrapper's responsibility — by the time the wrapper renders <AnnotationButton/>
  * the SharedAnnotation it passes is fully populated.
  *
- * Delete confirmation lives in the classic wrapper (uses editor/common/Modal/Modal#confirm)
+ * Delete confirmation lives in the classic wrapper (a ConfirmDialog it renders)
  * — the shared component just calls `handlers.onDelete` and lets the wrapper decide
  * whether to confirm before invoking the real action.
  */
@@ -28,23 +28,31 @@ import {
 import { createPortal } from "react-dom";
 import { format, isValid } from "date-fns";
 import {
+  AnnotationDraftIcon,
+  AnnotationPredictionIcon,
   ChartBarIcon,
-  IconAnnotationGroundTruth,
-  IconAnnotationSkipped2,
-  IconCheckAlt,
+  ChatCircleTextIcon,
+  ChatCircleWarningIcon,
+  CheckIcon,
   CopyIcon,
-  IconCommentResolved,
-  IconCommentUnresolved,
-  IconCrossAlt,
-  IconDraftCreated2,
   IconEllipsisVertical,
   LinkSimpleHorizontalIcon,
-  IconSparks,
+  ProhibitIcon,
   StarIcon,
   TrashIcon,
+  XIcon,
   IntersectSquareIcon,
 } from "@humansignal/icons";
-import { Badge, DropdownTrigger, Tooltip, ToastContext, ToastType, Userpic, useDropdown } from "@humansignal/ui";
+import {
+  Badge,
+  DropdownTrigger,
+  Tooltip,
+  ToastContext,
+  ToastType,
+  Avatar,
+  type AvatarBadgeProps,
+  useDropdown,
+} from "@humansignal/ui";
 import { cnb as cn } from "../utils/bem";
 import { useCopyText } from "../hooks/useCopyText";
 import { isDefined, userDisplayName } from "../utils/helpers";
@@ -143,47 +151,24 @@ function formatAnnotationDate(dateStr: string | null | undefined): string {
 
 function getCommentIconAndTooltip(annotation: SharedAnnotation) {
   if ((annotation.unresolvedCommentCount ?? 0) > 0) {
-    return { Icon: IconCommentUnresolved, tooltip: "Unresolved Comments" };
+    return { Icon: ChatCircleWarningIcon, tooltip: "Unresolved Comments", colorClass: "text-accent-canteloupe-base" };
   }
   if ((annotation.commentCount ?? 0) > 0) {
-    return { Icon: IconCommentResolved, tooltip: "All Comments Resolved" };
+    return { Icon: ChatCircleTextIcon, tooltip: "All Comments Resolved", colorClass: "text-accent-fig-bold" };
   }
   return null;
 }
 
-function getReviewBadge(acceptedState: SharedAnnotation["acceptedState"]) {
+const REVIEW_BADGES = {
+  accepted: { variant: "kale", icon: <CheckIcon weight="bold" />, label: "Accepted review" },
+  rejected: { variant: "persimmon", icon: <XIcon weight="bold" />, label: "Rejected review" },
+  fixed: { variant: "grape", icon: <CheckIcon weight="bold" />, label: "Fixed review" },
+  fixed_and_accepted: { variant: "grape", icon: <CheckIcon weight="bold" />, label: "Fixed review" },
+} as const;
+
+function getReviewBadge(acceptedState: SharedAnnotation["acceptedState"]): AvatarBadgeProps | null {
   if (!acceptedState) return null;
-  let Icon: React.ComponentType<{ width?: number; height?: number }> | null = null;
-  let badgeMod = "";
-  let label = "";
-  switch (acceptedState) {
-    case "accepted":
-      Icon = IconCheckAlt;
-      badgeMod = "accepted";
-      label = "Accepted";
-      break;
-    case "rejected":
-      Icon = IconCrossAlt;
-      badgeMod = "rejected";
-      label = "Rejected";
-      break;
-    case "fixed":
-    case "fixed_and_accepted":
-      Icon = IconCheckAlt;
-      badgeMod = "fixed";
-      label = "Fixed";
-      break;
-    default:
-      return null;
-  }
-  if (!Icon) return null;
-  const userPickBadge = cn("userpic-badge");
-  const className = `${userPickBadge.toString()} ${userPickBadge.mod({ [badgeMod]: true }).toString()}`;
-  return (
-    <div className={className} aria-label={`${label} review`} data-testid="annotation-review-badge">
-      <Icon />
-    </div>
-  );
+  return { ...REVIEW_BADGES[acceptedState], "data-testid": "annotation-review-badge" };
 }
 
 interface TooltipProps {
@@ -237,7 +222,7 @@ function AnnotationButtonTooltip({
           return { label: "Rejected", variant: "negative" as const };
         case "fixed":
         case "fixed_and_accepted":
-          return { label: "Fixed", variant: "warning" as const };
+          return { label: "Fixed", variant: "grape" as const };
         default:
           break;
       }
@@ -421,7 +406,11 @@ function AnnotationContextMenu({ annotation, capabilities, handlers }: Annotatio
       },
       {
         label: `${annotation.groundTruth ? "Unset" : "Set"} as Ground Truth`,
-        icon: annotation.groundTruth ? <StarIcon weight="fill" color="#FFC53D" size={20} /> : <StarIcon size="20" />,
+        icon: annotation.groundTruth ? (
+          <StarIcon weight="fill" size={20} className="text-accent-canteloupe-base" />
+        ) : (
+          <StarIcon size="20" />
+        ),
         onClick: () => {
           handlers.onSetGroundTruth(annotation, !annotation.groundTruth);
           close();
@@ -732,17 +721,17 @@ function AnnotationButtonImpl(
     >
       <div className={cn("annotation-button").elem("mainSection").toClassName()} onClick={handleClick}>
         <div className={cn("annotation-button").elem("picSection").toClassName()}>
-          <Userpic
+          <Avatar
             className={cn("annotation-button").elem("userpic").mod({ prediction: isPrediction }).toClassName()}
             // @ts-expect-error - block attribute kept for Selenium compatibility (legacy classic editor contract)
             block="lsf-annotation-button"
             username={isPrediction ? annotation.createdBy : null}
             user={userpicUser as any}
-            size={24}
-            badge={reviewBadge ? { bottomRight: reviewBadge } : undefined}
+            size="medium"
+            badge={reviewBadge}
           >
-            {isPrediction && <IconSparks style={{ width: 18, height: 18 }} />}
-          </Userpic>
+            {isPrediction && <AnnotationPredictionIcon size={18} role="img" aria-label="Predictions" />}
+          </Avatar>
         </div>
         <div className={cn("annotation-button").elem("main").toClassName()}>
           <div className={cn("annotation-button").elem("user").toClassName()}>
@@ -767,28 +756,28 @@ function AnnotationButtonImpl(
             {(isDraftSaved || isDraft) && (
               <Tooltip title="Draft">
                 <div className={cn("annotation-button").elem("icon").mod({ draft: true }).toClassName()}>
-                  <IconDraftCreated2 color="#617ADA" />
+                  <AnnotationDraftIcon size={20} className="text-accent-grape-base" />
                 </div>
               </Tooltip>
             )}
             {isSkipped && (
               <Tooltip title="Skipped">
                 <div className={cn("annotation-button").elem("icon").mod({ skipped: true }).toClassName()}>
-                  <IconAnnotationSkipped2 color="#DD0000" />
+                  <ProhibitIcon size={20} className="text-accent-persimmon-base" />
                 </div>
               </Tooltip>
             )}
             {isGroundTruth && (
-              <Tooltip title="Ground-truth">
+              <Tooltip title="Ground Truth">
                 <div className={cn("annotation-button").elem("icon").mod({ groundTruth: true }).toClassName()}>
-                  <IconAnnotationGroundTruth />
+                  <StarIcon size={20} className="text-accent-canteloupe-base" />
                 </div>
               </Tooltip>
             )}
             {commentInfo && (
               <Tooltip title={commentInfo.tooltip}>
                 <div className={cn("annotation-button").elem("icon").mod({ comments: true }).toClassName()}>
-                  <commentInfo.Icon />
+                  <commentInfo.Icon size={20} className={commentInfo.colorClass} />
                 </div>
               </Tooltip>
             )}

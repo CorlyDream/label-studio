@@ -49,7 +49,13 @@ class TestProjectMemberAccessMigration(TransactionTestCase):
         self.assertGreater(min(stored, key=lambda row: row.pk).created_at, expected_created)
         self.assertEqual(max(stored, key=lambda row: row.pk).updated_at, expected_updated)
 
-        call_command('migrate', 'projects', '0039', interactive=False, verbosity=0)
+        call_command(
+            'migrate',
+            'projects',
+            '0039_projectmember_unique_and_historical_disable',
+            interactive=False,
+            verbosity=0,
+        )
 
         remaining = list(ProjectMember.objects.filter(project_id=project.id, user_id=user.id).order_by('pk'))
         self.assertEqual([row.pk for row in remaining], [smaller.pk])

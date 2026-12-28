@@ -8,7 +8,7 @@ import { DropdownTrigger } from "../dropdown/dropdown-trigger";
 
 const meta: Meta<typeof DateRangePicker> = {
   component: DateRangePicker,
-  title: "UI/DateRangePicker",
+  title: "Inputs/DateRangePicker",
   parameters: {
     layout: "centered",
   },
@@ -36,6 +36,11 @@ const meta: Meta<typeof DateRangePicker> = {
     standalone: {
       control: "boolean",
       description: "Whether the picker is displayed in standalone mode (adds border)",
+      defaultValue: false,
+    },
+    applyDisabled: {
+      control: "boolean",
+      description: "Keeps Apply disabled while the screen's other selections are invalid",
       defaultValue: false,
     },
   },
@@ -206,6 +211,16 @@ export const Standalone: Story = {
   },
 };
 
+// Apply blocked by the screen, e.g. while no project is selected
+export const WithApplyDisabled: Story = {
+  render: (args) => (
+    <DateRangePicker {...args} standalone initialDates={defaultInitialDates} hasSelection={false} applyDisabled />
+  ),
+  args: {
+    initialDates: defaultInitialDates,
+  },
+};
+
 // With Clear Functionality
 export const WithClear: Story = {
   render: (args) => {
@@ -352,4 +367,17 @@ export const WithCustomButtonTrigger: Story = {
   args: {
     initialDates: defaultInitialDates,
   },
+};
+
+/** `medium` 40px, `small` 32px, `smaller` 24px: the same heights as every other control. */
+export const Sizes: Story = {
+  render: () => (
+    <div className="flex flex-col items-start gap-base">
+      {(["medium", "small", "smaller"] as const).map((size) => (
+        <DateRangePickerTrigger key={size} size={size} selected={defaultInitialDates}>
+          <DateRangePicker initialDates={defaultInitialDates} setAppliedDates={() => {}} />
+        </DateRangePickerTrigger>
+      ))}
+    </div>
+  ),
 };

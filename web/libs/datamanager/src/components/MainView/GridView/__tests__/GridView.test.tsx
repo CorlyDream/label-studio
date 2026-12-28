@@ -1,5 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { GridView, GridCell, GridHeader, GridDataGroup } from "../GridView";
+import * as mst from "mobx-state-tree";
 import { configure } from "mobx";
 import * as mst from "mobx-state-tree";
 import type React from "react";
@@ -108,6 +109,8 @@ const renderWithBEM = (ui: React.ReactElement) => {
 
 describe("GridView", () => {
   beforeEach(() => {
+    // Grid fixtures use plain rows. The image renderer only needs the preview setting.
+    spyOn(mst, "getRoot").mockReturnValue({ showPreviews: false });
     mock.clearAllMocks();
     spyOn(mst, "getRoot").mockReturnValue({ SDK: { type: "dm" }, gridShowAnnotations: false, apiCall: mock() });
 

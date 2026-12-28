@@ -97,15 +97,17 @@ class OrganizationMember(OrganizationMemberMixin, models.Model):
                 user_id=self.user_id,
                 project_id__in=Project.all_objects.filter(organization_id=self.organization_id).values('id'),
             ).update(enabled=False, updated_at=timezone.now())
-            self.user.active_organization = self.user.organizations.filter(
-                organizationmember__deleted_at__isnull=True
-            ).first()
-            update_fields = ['active_organization']
-            if self.user.active_organization is None and self.user.avatar:
-                self.user.avatar.delete(save=False)
-                self.user.avatar = None
-                update_fields.append('avatar')
-            self.user.save(update_fields=update_fields)
+            # Only move the user when they lose the organization they are working in (FIT-3313)
+            if self.user.active_organization_id in (None, self.organization_id):
+                self.user.active_organization = self.user.organizations.filter(
+                    organizationmember__deleted_at__isnull=True
+                ).first()
+                update_fields = ['active_organization']
+                if self.user.active_organization is None and self.user.avatar:
+                    self.user.avatar.delete(save=False)
+                    self.user.avatar = None
+                    update_fields.append('avatar')
+                self.user.save(update_fields=update_fields)
             self.user.task_locks.filter(task__project__organization=self.organization).delete()
 
 
@@ -171,7 +173,7 @@ class Organization(OrganizationMixin, models.Model):
     def find_by_user(cls, user, check_deleted=False):
         memberships = OrganizationMember.objects.filter(user=user).prefetch_related('organization')
         if not memberships.exists():
-            raise ValueError(f'No memberships found for user {user}')
+            raise ValueError(f'No memberships found for user {getattr(user, "pk", user)}')
         # Prefer a live membership: the oldest one may have been removed while others remain
         membership = memberships.filter(deleted_at__isnull=True).first() or memberships.first()
         if check_deleted:

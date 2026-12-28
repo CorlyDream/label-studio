@@ -19,6 +19,7 @@ from projects.access import can_access_project
 from projects.action_permissions import ProjectActionPermission
 from ranged_fileresponse import RangedFileResponse
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,16 @@ def build_localfile_response(
     response._resource_closers.append(file_handle.close)
     response['ETag'] = etag  # Enables client-side caching for unchanged files.
     return response
+
+
+def _storage_grants_access(storage: LocalFilesImportStorage, user, full_path_dir: str) -> bool:
+    if not is_within_storage(full_path_dir, storage.path):
+        return False
+    try:
+        return storage.project.has_permission(user)
+    except PermissionDenied:
+        # Done or paused LSE projects refuse by raising; another project on the same root may still grant access.
+        return False
 
 
 """

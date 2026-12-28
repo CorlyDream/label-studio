@@ -2,7 +2,7 @@
  * Libraries
  */
 import React, { Component } from "react";
-import { Result, Spin } from "antd";
+import { Result } from "antd";
 import { getEnv, getRoot } from "mobx-state-tree";
 import { observer, Provider } from "mobx-react";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -25,14 +25,14 @@ import "../../tags/Custom";
  * Utils and common components
  */
 import { Space } from "../../common/Space/Space";
-import { Button, EmptyState } from "@humansignal/ui";
-import { IconCheck } from "@humansignal/icons";
+import { Button, EmptyState, Spinner } from "@humansignal/ui";
+import { AnnotationSubmittedIcon, IconCheck } from "@humansignal/icons";
 import { isStarterCloudPlan, ff } from "@humansignal/core";
 import { cn } from "../../utils/bem";
 import { guidGenerator } from "../../utils/unique";
 import { isDefined } from "../../utils/utilities";
 import { queryClient } from "@humansignal/core/lib/utils/query-client";
-import { ToastProvider, ToastViewport } from "@humansignal/ui/lib/toast/toast";
+import { ToastProvider, ToastViewport } from "@humansignal/ui";
 
 /**
  * Components
@@ -46,6 +46,7 @@ import { RelationsOverlay } from "../InteractiveOverlays/RelationsOverlay";
 import Settings from "../Settings/Settings";
 import { SideTabsPanels } from "../SidePanels/TabPanels/SideTabsPanels";
 import { TopBar } from "../TopBar/TopBar";
+import { ClassicVerticalLayoutNudge } from "../TopBar/ClassicVerticalLayoutNudge";
 import { CompareAllHeader } from "../TopBar/CompareAllHeader";
 import { ClassicAnnotationsSidebar } from "./ClassicAnnotationsSidebar";
 import { ViewAll } from "./ViewAll";
@@ -88,7 +89,7 @@ class App extends Component {
       <div className={cn("editor").toClassName()}>
         <EmptyState
           variant="positive"
-          icon={<IconCheck />}
+          icon={<AnnotationSubmittedIcon />}
           title={messages.DONE}
           description="Your annotation has been submitted."
         />
@@ -165,7 +166,7 @@ class App extends Component {
   }
 
   renderLoader() {
-    return <Result icon={<Spin size="large" />} />;
+    return <Spinner size="large" fill label="Loading task" />;
   }
 
   _renderUI(root, as) {
@@ -300,42 +301,44 @@ class App extends Component {
         <QueryClientProvider client={queryClient}>
           <Settings store={store} />
           <Provider store={store}>
-            <ToastProvider>
-              {ff.isActive(ff.FF_MODAL_WINDOW_APP_CHROME) ? <InfoModalRoot /> : null}
-              <InstructionsModal
-                visible={store.showingDescription}
-                onCancel={() => store.toggleDescription()}
-                title={store.hasInterface("review") ? "Review Instructions" : "Labeling Instructions"}
-              >
-                {store.description}
-              </InstructionsModal>
+            <ClassicVerticalLayoutNudge store={store}>
+              <ToastProvider>
+                <InfoModalRoot />
+                <InstructionsModal
+                  visible={store.showingDescription}
+                  onCancel={() => store.toggleDescription()}
+                  title={store.hasInterface("review") ? "Review Instructions" : "Labeling Instructions"}
+                >
+                  {store.description}
+                </InstructionsModal>
 
-              {isDefined(store) &&
-                store.hasInterface("topbar") &&
-                (isVertical && viewingAll ? (
-                  <CompareAllHeader store={store} />
-                ) : !showVerticalSidebar ? (
-                  <TopBar store={store} />
-                ) : null)}
-              <div
-                className={cn("wrapper")
-                  .mod({
-                    viewAll: viewingAll,
-                    bsp: settings.effectiveBottomSidePanel,
-                    showingBottomBar: true,
-                    annotationsSidebar: showVerticalSidebar,
-                  })
-                  .toClassName()}
-              >
-                {showVerticalSidebar && <ClassicAnnotationsSidebar store={store} />}
-                {showVerticalSidebar ? (
-                  <div className={cn("wrapper").elem("main").toClassName()}>{wrapperContent}</div>
-                ) : (
-                  wrapperContent
-                )}
-              </div>
-              <ToastViewport />
-            </ToastProvider>
+                {isDefined(store) &&
+                  store.hasInterface("topbar") &&
+                  (isVertical && viewingAll ? (
+                    <CompareAllHeader store={store} />
+                  ) : !showVerticalSidebar ? (
+                    <TopBar store={store} />
+                  ) : null)}
+                <div
+                  className={cn("wrapper")
+                    .mod({
+                      viewAll: viewingAll,
+                      bsp: settings.effectiveBottomSidePanel,
+                      showingBottomBar: true,
+                      annotationsSidebar: showVerticalSidebar,
+                    })
+                    .toClassName()}
+                >
+                  {showVerticalSidebar && <ClassicAnnotationsSidebar store={store} />}
+                  {showVerticalSidebar ? (
+                    <div className={cn("wrapper").elem("main").toClassName()}>{wrapperContent}</div>
+                  ) : (
+                    wrapperContent
+                  )}
+                </div>
+                <ToastViewport />
+              </ToastProvider>
+            </ClassicVerticalLayoutNudge>
           </Provider>
           {store.hasInterface("debug") && <Debug store={store} />}
         </QueryClientProvider>

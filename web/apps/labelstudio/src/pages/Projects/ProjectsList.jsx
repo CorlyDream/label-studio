@@ -2,11 +2,15 @@ import chr from "chroma-js";
 import { format } from "date-fns";
 import { useMemo } from "react";
 import { NavLink } from "react-router-dom";
-import { CheckIcon, DotsThreeIcon, IconSparks, MinusIcon } from "@humansignal/icons";
-import { Userpic, Button, Dropdown, EmptyState, Tooltip } from "@humansignal/ui";
-import { IconFolder } from "@humansignal/icons";
-import { Menu } from "../../components/Menu/Menu";
-import { Pagination } from "../../components/Pagination/Pagination";
+import {
+  AnnotationPredictionIcon,
+  AnnotationSubmittedIcon,
+  DotsThreeIcon,
+  IconFolder,
+  ProhibitIcon,
+} from "@humansignal/icons";
+import { Avatar, Button, Dropdown, EmptyState, Tooltip } from "@humansignal/ui";
+import { Menu, Pagination } from "../../components";
 import { cn } from "../../utils/bem";
 import { absoluteURL } from "../../utils/helpers";
 import { ProjectStateChip } from "@humansignal/app-common";
@@ -61,7 +65,7 @@ export const EmptyProjectsList = ({ openModal, canCreate = true }) => {
       />
       <h1 className={cn("empty-projects-page").elem("header").toClassName()}>Heidi doesn't see any projects here!</h1>
       <p>Create one and start labeling your data.</p>
-      <Button onClick={openModal} className="my-8" aria-label="Create new project">
+      <Button onClick={openModal} className="my-wider" aria-label="Create new project">
         Create Project
       </Button>
     </div>
@@ -122,7 +126,7 @@ const ProjectCard = ({ project }) => {
                   </Menu>
                 }
               >
-                <Button size="smaller" look="string" aria-label="Project options">
+                <Button size="smaller" look="ghost" aria-label="Project options">
                   <DotsThreeIcon />
                 </Button>
               </Dropdown.Trigger>
@@ -140,16 +144,28 @@ const ProjectCard = ({ project }) => {
                 {project.finished_task_number} / {project.task_number}
               </div>
               <div className={cn("project-card").elem("detail").toClassName()}>
-                <div className={cn("project-card").elem("detail-item").mod({ type: "completed" }).toClassName()}>
-                  <CheckIcon className={cn("project-card").elem("icon").toClassName()} />
+                <div className={cn("project-card").elem("detail-item").toClassName()}>
+                  <AnnotationSubmittedIcon
+                    role="img"
+                    aria-label="Annotations"
+                    className={`${cn("project-card").elem("icon").toClassName()} text-accent-grape-base`}
+                  />
                   {project.total_annotations_number}
                 </div>
-                <div className={cn("project-card").elem("detail-item").mod({ type: "rejected" }).toClassName()}>
-                  <MinusIcon className={cn("project-card").elem("icon").toClassName()} />
+                <div className={cn("project-card").elem("detail-item").toClassName()}>
+                  <ProhibitIcon
+                    role="img"
+                    aria-label="Skipped"
+                    className={`${cn("project-card").elem("icon").toClassName()} text-accent-persimmon-base`}
+                  />
                   {project.skipped_annotations_number}
                 </div>
-                <div className={cn("project-card").elem("detail-item").mod({ type: "predictions" }).toClassName()}>
-                  <IconSparks className={cn("project-card").elem("icon").toClassName()} />
+                <div className={cn("project-card").elem("detail-item").toClassName()}>
+                  <AnnotationPredictionIcon
+                    role="img"
+                    aria-label="Predictions"
+                    className={`${cn("project-card").elem("icon").toClassName()} text-accent-fig-base`}
+                  />
                   {project.total_predictions_number}
                 </div>
               </div>
@@ -162,7 +178,7 @@ const ProjectCard = ({ project }) => {
             {format(new Date(project.created_at), "dd MMM yyyy, HH:mm")}
           </div>
           <div className={cn("project-card").elem("created-by").toClassName()}>
-            <Userpic src="#" user={project.created_by} showUsernameTooltip />
+            <Avatar src="#" user={project.created_by} size="large" showUsernameTooltip />
           </div>
         </div>
       </div>

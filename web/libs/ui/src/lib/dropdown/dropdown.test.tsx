@@ -1,9 +1,33 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import { useRef, useEffect } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useRef, useEffect, useLayoutEffect } from "react";
 import { Dropdown, type DropdownRef } from "./dropdown";
 import { DropdownContext, type DropdownContextValue } from "./dropdown-context";
 import * as domUtils from "@humansignal/core/lib/utils/dom";
 import * as transitionUtils from "@humansignal/core/lib/utils/transition";
+
+it("handles the first click as soon as the trigger mounts and the next click closes it", async () => {
+  function ImmediateTrigger() {
+    const button = useRef<HTMLButtonElement>(null);
+    // Reproduce a click after the DOM commit, before passive effects can run.
+    useLayoutEffect(() => {
+      button.current?.click();
+    }, []);
+    return (
+      <Dropdown.Trigger animated={false} content={<span>Preview</span>}>
+        <button ref={button} type="button">
+          Actions
+        </button>
+      </Dropdown.Trigger>
+    );
+  }
+
+  render(<ImmediateTrigger />);
+  expect(screen.getByText("Preview")).toBeInTheDocument();
+  await act(async () => {
+    fireEvent.click(screen.getByText("Actions"));
+  });
+  expect(screen.queryByText("Preview")).not.toBeInTheDocument();
+});
 
 // Mock CSS.supports for anchor positioning tests
 const originalCSSSupports = CSS.supports;
@@ -331,6 +355,47 @@ describe("Dropdown - Cursor Position Support", () => {
 
       // Dropdown renders (content is only in DOM after open)
       expect(screen.getByTestId("dropdown")).toBeInTheDocument();
+    });
+
+    it("stays closed when closed while it is still opening", async () => {
+      const pending: Array<() => void> = [];
+      aroundTransitionSpy?.mockImplementation(
+        mock(
+          (_element: any, callbacks: any) =>
+            new Promise<void>((resolve) => {
+              callbacks.beforeTransition?.();
+              callbacks.transition?.();
+              pending.push(() => {
+                callbacks.afterTransition?.();
+                resolve();
+              });
+            }),
+        ),
+      );
+      const onVisibilityChanged = mock();
+      const dropdownRef = { current: null as DropdownRef | null };
+      render(
+        <Dropdown ref={dropdownRef} onVisibilityChanged={onVisibilityChanged} dataTestId="dropdown">
+          <div>Content</div>
+        </Dropdown>,
+      );
+
+      let opening: Promise<void> | undefined;
+      let closing: Promise<void> | undefined;
+      act(() => {
+        opening = dropdownRef.current?.open();
+      });
+      act(() => {
+        closing = dropdownRef.current?.close();
+      });
+      await act(async () => {
+        for (const finish of pending.splice(0)) finish();
+        await Promise.all([opening, closing]);
+      });
+
+      expect(screen.getByTestId("dropdown")).not.toHaveClass("ls-visible");
+      expect(onVisibilityChanged).toHaveBeenCalledTimes(1);
+      expect(onVisibilityChanged).toHaveBeenLastCalledWith(false);
     });
 
     it("should call onVisibilityChanged callback when visibility changes", () => {
@@ -662,6 +727,45 @@ describe("Dropdown - Cursor Position Support", () => {
 
       // aroundTransition should not be called when animation is disabled
       expect(transitionUtils.aroundTransition).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Escape", () => {
+    it("closes the open dropdown and gives the focus back to its trigger", async () => {
+      const trigger = document.createElement("button");
+      document.body.appendChild(trigger);
+      const TestComponent = () => {
+        const dropdownRef = useRef<DropdownRef>(null);
+        const triggerRef = useRef<HTMLElement>(trigger);
+        const contextValue: DropdownContextValue = {
+          triggerRef,
+          dropdown: dropdownRef,
+          minIndex: 1000,
+          hasTarget: () => false,
+          addChild: () => {},
+          removeChild: () => {},
+          open: () => {},
+          close: () => {},
+        };
+        return (
+          <DropdownContext.Provider value={contextValue}>
+            <Dropdown ref={dropdownRef} visible={true} animated={false} dataTestId="dropdown">
+              <input aria-label="Search" />
+            </Dropdown>
+          </DropdownContext.Provider>
+        );
+      };
+
+      render(<TestComponent />);
+      await waitFor(() => expect(screen.getByTestId("dropdown")).toHaveAttribute("data-open"));
+
+      act(() => {
+        fireEvent.keyDown(screen.getByLabelText("Search"), { key: "Escape" });
+      });
+
+      await waitFor(() => expect(screen.getByTestId("dropdown")).not.toHaveAttribute("data-open"));
+      expect(document.activeElement).toBe(trigger);
+      trigger.remove();
     });
   });
 });
