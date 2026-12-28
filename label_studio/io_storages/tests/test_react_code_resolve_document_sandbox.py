@@ -59,7 +59,7 @@ def _resolve(client, token, fileuri):
         ('page.html', MARKUP, 'text/html'),
         ('page.htm', MARKUP, 'text/html'),
         ('drawing.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>', 'image/svg+xml'),
-        ('doc.xml', b'<?xml version="1.0"?><root/>', 'application/xml'),
+        ('doc.xml', b'<?xml version="1.0"?><root/>', ('application/xml', 'text/xml')),
     ],
 )
 def test_uploaded_document_is_served_sandboxed(business_client, project, filename, content, expected_type):

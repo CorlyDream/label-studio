@@ -5,6 +5,7 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 
 import pytest
 from core.feature_flags import base as feature_flags
@@ -21,6 +22,7 @@ def test_deploy_scripts_do_not_trace_commands():
     assert [str(script) for script in scripts if XTRACE.search(script.read_text())] == []
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='docker-entrypoint.sh requires POSIX bash')
 @pytest.mark.parametrize('debug', ['true', 'false'])
 def test_entrypoint_does_not_print_injected_variables(tmp_path, debug):
     env_file = tmp_path / 'inject.env'
