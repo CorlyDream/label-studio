@@ -11,7 +11,6 @@ import { when, runInAction } from "mobx";
 
 import { imageCache } from "@humansignal/core";
 import {
-  annotationDeletable,
   annotationEditable,
   holdProjectAccessDenied,
   isProjectAccessHeld,
@@ -174,8 +173,6 @@ export class LSFWrapper {
 
     let interfaces = [...DEFAULT_INTERFACES];
     const canManage = this.project?.access?.can_manage !== false;
-
-    if (!canManage) interfaces.push("annotations:delete-own");
 
     if (this.project.enable_empty_annotation === false) {
       interfaces.push("annotations:deny-empty");
@@ -708,24 +705,6 @@ export class LSFWrapper {
         await this._hydrateStubAnnotation(selected, { showLoadingWhileFetching: false });
       }
     }
-
-    this.applyAnnotationEditability();
-  }
-
-  applyAnnotationEditability() {
-    const annotations = this.lsf?.annotationStore?.annotations;
-    if (!annotations) return;
-
-    const canManage = this.project?.access?.can_manage !== false;
-    const currentUserId = this.lsf?.user?.id ?? window.APP_SETTINGS?.user?.id;
-
-    for (const annotation of annotations) {
-      if (!annotation || annotation.type === "prediction") continue;
-      const editable = annotationEditable(annotation, currentUserId, canManage);
-      // Only tighten. View All already set editable=false before selectAnnotation;
-      // calling setEditable(true) would reopen that read-only mode.
-      if (!editable) annotation.setEditable?.(false);
-    }
   }
 
   saveUserLabels = async () => {
@@ -1009,15 +988,7 @@ export class LSFWrapper {
   /**@private */
   onDeleteAnnotation = async (ls, annotation) => {
     if (isProjectAccessHeld()) return;
-    if (
-      ls?.annotationStore?.viewingAll ||
-      !annotationDeletable(
-        annotation,
-        ls?.user?.id ?? window.APP_SETTINGS?.user?.id,
-        this.project?.access?.can_manage !== false,
-      )
-    )
-      return;
+    if (ls?.annotationStore?.viewingAll || !annotation || annotation.editable === false || annotation.readonly) return;
     const { task } = this;
     const deletedAnnotationPk = annotation.pk;
     const taskId = task.id;
@@ -1275,7 +1246,6 @@ export class LSFWrapper {
   _selectAnnotationTimeout = null;
   _debouncedFirstOldSelection = undefined;
   onSelectAnnotation = (prevAnnotation, nextAnnotation, options) => {
-    this.applyAnnotationEditability();
     // NOTE on parameter naming: LSF fires selectAnnotation(newAnnotation, oldAnnotation).
     // Despite the names here, prevAnnotation = the NEWLY selected annotation,
     // nextAnnotation = the PREVIOUSLY selected annotation (before this selection).

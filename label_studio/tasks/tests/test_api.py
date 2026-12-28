@@ -925,7 +925,7 @@ class TestAnnotationConvertToDraftAPI(APITestCase):
                 assert not Annotation.objects.filter(id=annotation.id).exists()
                 assert AnnotationDraft.objects.get(id=response.json()['id']).user_id == caller.id
 
-    def test_another_users_submitted_annotation_is_not_converted(self):
+    def test_another_users_submitted_annotation_can_be_converted_by_project_members(self):
         for caller in (self.other_annotator, self.owner):
             with self.subTest(caller=caller.id):
                 annotation = AnnotationFactory(
@@ -934,6 +934,6 @@ class TestAnnotationConvertToDraftAPI(APITestCase):
 
                 response = self._convert(caller, annotation)
 
-                assert response.status_code == 403, response.content
-                assert Annotation.objects.filter(id=annotation.id).exists()
-                assert not AnnotationDraft.objects.filter(task=self.task, user=caller).exists()
+                assert response.status_code == 201, response.content
+                assert not Annotation.objects.filter(id=annotation.id).exists()
+                assert AnnotationDraft.objects.get(id=response.json()['id']).user_id == caller.id

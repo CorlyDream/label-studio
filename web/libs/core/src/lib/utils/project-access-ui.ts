@@ -62,41 +62,27 @@ function installPathnameWatch(): void {
 installPathnameWatch();
 
 /**
- * Whether the current user may edit this annotation.
- * Managers can edit saved results. Private drafts require their owner; members
- * can also edit a new result that does not have an author yet.
+ * Whether the current user may edit this annotation in the editor.
+ * Any user who can open the project may edit annotations regardless of author;
+ * only explicit read-only states (such as View All) block editing.
  */
 export function annotationEditable(
   annotation: AnnotationLike | null | undefined,
-  currentUserId: number | string | null | undefined,
-  canManage: boolean,
+  _currentUserId?: number | string | null,
+  _canManage?: boolean,
 ): boolean {
-  const privateDraft = annotation?.userGenerate === true && annotation.sentUserGenerate === false && annotation.draftId;
-  if (canManage && !privateDraft) return true;
-
-  const completedBy = annotation?.completed_by ?? annotation?.user;
-  const ownerId = completedBy && typeof completedBy === "object" ? completedBy.id : completedBy;
-
-  if (ownerId == null || ownerId === "") {
-    if (privateDraft) return false;
-    // API annotations use id; editor models always have pk and an unrelated
-    // transient id, even before they have been submitted.
-    const savedId = annotation && "pk" in annotation ? annotation.pk : annotation?.id;
-    return (
-      savedId == null || savedId === "" || (annotation?.userGenerate === true && annotation.sentUserGenerate === false)
-    );
-  }
-  return String(ownerId) === String(currentUserId);
+  if (!annotation) return false;
+  return annotation.editable !== false && !annotation.readonly;
 }
 
-/** Deletion respects ownership as well as the editor's read-only state. */
+/** Deletion respects the editor's read-only state without redundant author checks. */
 export function annotationDeletable(
   annotation: AnnotationLike | null | undefined,
-  currentUserId: number | string | null | undefined,
-  canManage: boolean,
+  _currentUserId?: number | string | null,
+  _canManage?: boolean,
 ): boolean {
-  if (!annotation || annotation.editable === false || annotation.readonly) return false;
-  return annotationEditable(annotation, currentUserId, canManage);
+  if (!annotation) return false;
+  return annotation.editable !== false && !annotation.readonly;
 }
 
 /**

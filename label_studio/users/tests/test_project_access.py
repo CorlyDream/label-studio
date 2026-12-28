@@ -129,6 +129,34 @@ class UserAccountAccessTests(APITestCase):
         self.assertFalse(world.member_a.is_superuser)
         self.assertEqual(world.member_a.active_organization_id, original_org)
 
+    def test_organization_member_can_read_same_org_users_but_not_outsiders_or_writes(self):
+        world = make_access_world()
+        self.client.force_authenticate(world.member_a)
+
+        detail = self.client.get(f'/api/users/{world.member_b.id}/')
+        self.assertEqual(detail.status_code, 200, detail.content)
+        self.assertEqual(detail.json()['id'], world.member_b.id)
+
+        listed = self.client.get('/api/users/')
+        self.assertEqual(listed.status_code, 200, listed.content)
+        listed_ids = {user['id'] for user in listed.json()}
+        self.assertIn(world.member_a.id, listed_ids)
+        self.assertIn(world.member_b.id, listed_ids)
+        self.assertNotIn(world.outsider.id, listed_ids)
+
+        outsider = self.client.get(f'/api/users/{world.outsider.id}/')
+        self.assertEqual(outsider.status_code, 404)
+
+        created = self.client.post('/api/users/', {'email': 'new-member@example.com'}, format='json')
+        self.assertEqual(created.status_code, 403)
+
+        OrganizationMember.objects.get(user=world.member_a, organization=world.organization).soft_delete()
+        removed_list = self.client.get('/api/users/')
+        self.assertEqual(removed_list.status_code, 200)
+        self.assertEqual(removed_list.json(), [])
+        removed_detail = self.client.get(f'/api/users/{world.member_b.id}/')
+        self.assertEqual(removed_detail.status_code, 404)
+
     def test_staff_superuser_member_cannot_open_hidden_project_or_admin(self):
         world = make_access_world()
         world.member_a.is_staff = True

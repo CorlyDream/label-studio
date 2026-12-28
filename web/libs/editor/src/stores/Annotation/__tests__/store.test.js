@@ -292,28 +292,24 @@ describe("Annotation store (store.js)", () => {
 
   describe("deleteAnnotation and clearDeletedParents", () => {
     it.each([
-      [false, 1, false, true],
-      [false, 2, false, false],
-      [false, null, false, false],
-      [true, 2, false, true],
-      [true, 2, true, false],
-      [false, 1, true, true],
-    ])("deletion enforces ownership before destruction (manager=%j, owner=%j, draft=%j)", (manager, owner, draft, allowed) => {
+      [1, true, true],
+      [2, true, true],
+      [null, true, true],
+      [1, false, false],
+    ])("deletion respects read-only state without author restriction (owner=%j, editable=%j)", (owner, editable, allowed) => {
       const store = createStore({
-        interfaces: ["basic", "annotations:delete", ...(manager ? [] : ["annotations:delete-own"])],
+        interfaces: ["basic", "annotations:delete"],
         users: [{ id: 1 }, { id: 2 }],
         user: 1,
       });
       store.initializeStore({});
       const annotation = store.annotationStore.addAnnotation({
-        pk: draft ? null : "41",
+        pk: "41",
         user: owner,
-        userGenerate: draft,
-        sentUserGenerate: false,
         result: [],
       });
-      if (draft) annotation.setDraftId(12);
       store.annotationStore.selectAnnotation(annotation.id);
+      if (!editable) annotation.setEditable(false);
       mockInvoke.mockClear();
 
       store.annotationStore.deleteAnnotation(annotation);

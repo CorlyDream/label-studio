@@ -2,7 +2,6 @@ import { Button } from "@humansignal/ui";
 import { IconCopy, IconInfo, IconViewAll, IconTrash, IconSettings } from "@humansignal/icons";
 import { Tooltip } from "@humansignal/ui";
 import { isStarterCloudPlan } from "@humansignal/core";
-import { annotationDeletable } from "@humansignal/core/lib/utils/project-access-ui";
 import { cn } from "../../utils/bem";
 import { GroundTruth } from "../CurrentEntity/GroundTruth";
 import { EditingHistory } from "./HistoryActions";
@@ -16,8 +15,7 @@ export const Actions = ({ store }) => {
   const isPrediction = entity?.type === "prediction";
   const isViewAll = annotationStore.viewingAll;
   const isBulkMode = !isStarterCloudPlan() && store.hasInterface("annotation:bulk");
-  const canDeleteAnnotation =
-    !isPrediction && annotationDeletable(entity, store.user?.id, !store.hasInterface("annotations:delete-own"));
+  const canDeleteAnnotation = !isPrediction && entity?.editable !== false && !entity?.readonly;
 
   const onToggleVisibility = useCallback(() => {
     annotationStore.toggleViewingAllAnnotations();

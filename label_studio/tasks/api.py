@@ -1066,17 +1066,11 @@ class AnnotationAPI(generics.RetrieveUpdateDestroyAPIView):
 
     @transaction.atomic
     def perform_update(self, serializer):
-        """Save validated annotation changes; ground-truth changes require management.
-
-        Authorization precedes all writes, including task metrics and changes
-        to other annotations. Resending an unchanged flag has no such effects.
-        """
+        """Save validated annotation changes for users with project access."""
         annotation = serializer.instance
         self._ensure_can_write(annotation)
         ground_truth = serializer.validated_data.get('ground_truth', annotation.ground_truth)
         ground_truth_changed = ground_truth != annotation.ground_truth
-        if ground_truth_changed:
-            ensure_project_manage(self.request.user, annotation.project)
 
         # Clients resend completed_by. Updates never reassign the author.
         serializer.validated_data.pop('completed_by', None)
@@ -1233,8 +1227,6 @@ class AnnotationsListAPI(GetParentObjectMixin, generics.ListCreateAPIView):
         _reject_foreign_author(user, ser.validated_data)
         check_annotation_parents(task, ser.validated_data)
         ground_truth = ser.validated_data.get('ground_truth', False)
-        if ground_truth:
-            ensure_project_manage(user, task.project)
 
         # Check if task is being skipped and if it's allowed
         was_cancelled_get = bool_from_request(self.request.GET, 'was_cancelled', False)
@@ -1598,9 +1590,8 @@ class AnnotationConvertAPI(generics.RetrieveAPIView):
         pass
 
     def can_convert(self, annotation, user):
-        """The draft is created for the caller and the annotation is deleted, so besides their own
-        annotation a user may only take over another user's skip."""
-        return annotation.completed_by_id == user.id or annotation.was_cancelled
+        """Any user who can modify the annotation in this project may convert it to a draft."""
+        return can_modify_annotation(user, annotation)
 
     def post(self, request, *args, **kwargs):
         annotation = self.get_object()

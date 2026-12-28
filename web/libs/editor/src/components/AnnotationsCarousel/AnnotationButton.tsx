@@ -27,7 +27,6 @@ import {
   type SharedAnnotation,
   resolveClassicEntityReviewState,
 } from "@humansignal/core";
-import { annotationDeletable } from "@humansignal/core/lib/utils/project-access-ui";
 import {
   emitAnnotationCreated,
   emitAnnotationTabSelected,
@@ -129,9 +128,7 @@ const AnnotationButtonInner = injector(
       const entityIsAlive = entity ? isAlive(entity) : false;
       const infoIsHidden = annotationStore?.store?.hasInterface?.("annotations:hide-info");
       const canDeleteAnnotation =
-        entityIsAlive &&
-        !annotationStore?.viewingAll &&
-        annotationDeletable(entity, store?.user?.id, !store?.hasInterface?.("annotations:delete-own"));
+        entityIsAlive && !annotationStore?.viewingAll && entity?.editable !== false && !entity?.readonly;
 
       // Building the shared shape every render keeps MobX subscriptions on the entity's
       // live properties — memoizing on the entity reference would make the strip stop

@@ -543,33 +543,24 @@ describe("AnnotationButton", () => {
   });
 
   it.each([
-    [false, 1, false, false, true],
-    [false, 2, false, false, false],
-    [false, null, false, false, false],
-    [true, 2, false, false, true],
-    [true, 2, true, false, false],
-    [false, 1, true, false, true],
-    [false, 1, false, true, false],
-  ])("delete menu respects ownership (manager=%j, owner=%j, draft=%j, viewAll=%j)", (manager, owner, draft, viewAll, allowed) => {
-    const store = {
-      ...defaultStore,
-      hasInterface: (name: string) => name === "annotations:delete-own" && !manager,
-    };
+    [1, true, false, true],
+    [2, true, false, true],
+    [null, true, false, true],
+    [1, false, false, false],
+    [1, true, true, false],
+  ])("delete menu respects read-only state (owner=%j, editable=%j, viewAll=%j)", (owner, editable, viewAll, allowed) => {
     const entity = createEntity({
-      pk: draft ? null : "41",
+      pk: "41",
       user: owner ? { id: owner } : null,
-      userGenerate: draft,
-      sentUserGenerate: false,
-      draftId: draft ? 12 : 0,
-      editable: true,
+      editable,
     });
     renderWithProviders(
       <AnnotationButton
         entity={entity}
         capabilities={defaultCapabilities}
-        annotationStore={{ ...defaultAnnotationStore, store, viewingAll: viewAll }}
+        annotationStore={{ ...defaultAnnotationStore, store: defaultStore, viewingAll: viewAll }}
       />,
-      store,
+      defaultStore,
     );
 
     fireEvent.click(screen.getByTestId("annotation-button-menu-trigger"));

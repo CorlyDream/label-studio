@@ -46,17 +46,52 @@ class ImportAccessTests(APITestCase):
             self.assertEqual(response.status_code, 201, response.content)
             task = Task.objects.get(pk=response.data['task_id'], project=world.project_1)
             self.assertEqual(task.file_upload.user_id, user.id)
+            self.assertEqual(task.data['file_name'], 'one.png')
+            self.assertNotIn('upload_batch', task.data)
             task_ids.append(task.pk)
         self.assertEqual(len(set(task_ids)), 3)
+
+    def test_image_upload_stores_batch_and_original_filename_in_task_data(self):
+        world = make_access_world()
+        world.project_1.label_config = '<View><Image name="image" value="$image"/></View>'
+        world.project_1.save()
+        url = reverse('data_import:api-projects:project-upload-image', kwargs={'pk': world.project_1.id})
+        data = BytesIO()
+        Image.new('RGB', (1, 1)).save(data, format='PNG')
+        self.client.force_authenticate(world.member_a)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                url,
+                {
+                    'image': SimpleUploadedFile(r'C:\local\photos\defect_01.png', data.getvalue()),
+                    'upload_batch': '20261227-1635-a3f8',
+                },
+            )
+        self.assertEqual(response.status_code, 201, response.content)
+        task = Task.objects.get(pk=response.data['task_id'], project=world.project_1)
+        self.assertIn('image', task.data)
+        self.assertEqual(task.data['file_name'], 'defect_01.png')
+        self.assertEqual(task.data['upload_batch'], '20261227-1635-a3f8')
+        world.project_1.summary.refresh_from_db()
+        self.assertIn('file_name', world.project_1.summary.all_data_columns)
+        self.assertIn('upload_batch', world.project_1.summary.all_data_columns)
 
     def test_image_upload_rejects_other_payloads_and_hidden_projects(self):
         world = make_access_world()
         self.client.force_authenticate(world.member_a)
         url = reverse('data_import:api-projects:project-upload-image', kwargs={'pk': world.project_1.id})
+        valid_png = BytesIO()
+        Image.new('RGB', (1, 1)).save(valid_png, format='PNG')
         for payload in (
             {'image': SimpleUploadedFile('bad.png', b'not an image')},
             {'image': SimpleUploadedFile('tasks.json', b'[]')},
             {'image': [SimpleUploadedFile('a.jpg', b'x'), SimpleUploadedFile('b.jpg', b'x')]},
+            {'image': SimpleUploadedFile('ok.png', valid_png.getvalue()), 'upload_batch': ''},
+            {'image': SimpleUploadedFile('ok.png', valid_png.getvalue()), 'upload_batch': 'bad batch!'},
+            {'image': SimpleUploadedFile('ok.png', valid_png.getvalue()), 'upload_batch': 'a' * 65},
+            {'image': SimpleUploadedFile('ok.png', valid_png.getvalue()), 'upload_batch': ['batch-1', 'batch-2']},
+            {'image': SimpleUploadedFile('ok.png', valid_png.getvalue()), 'extra': '1'},
             {'url': 'https://example.org/image.jpg'},
         ):
             self.assertEqual(self.client.post(url, payload).status_code, 400)

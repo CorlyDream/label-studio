@@ -339,7 +339,7 @@ class ActionPermissionTests(TestCase):
         request.user = world.creator
         self.assertTrue(permission.has_object_permission(request, view, project_hook))
 
-    def test_annotation_write_allows_author_or_manager(self):
+    def test_annotation_write_allows_project_access(self):
         world = make_access_world()
         task = TaskFactory(project=world.project_1)
         own = AnnotationFactory(task=task, completed_by=world.member_a)
@@ -351,8 +351,7 @@ class ActionPermissionTests(TestCase):
         request = self.factory.patch('/')
         request.user = world.member_a
         self.assertTrue(permission.has_object_permission(request, view, own))
-        with self.assertRaises(PermissionDenied):
-            permission.has_object_permission(request, view, theirs)
+        self.assertTrue(permission.has_object_permission(request, view, theirs))
         with self.assertRaises(NotFound):
             permission.has_object_permission(request, view, foreign)
         request.user = world.creator

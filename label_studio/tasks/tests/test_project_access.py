@@ -6,13 +6,12 @@ from django.urls import reverse
 from projects.models import ProjectMember
 from projects.tests.access_setup import make_access_world
 from rest_framework.test import APITestCase
-from tasks.models import Annotation, AnnotationDraft, Prediction, Task, TaskLock
+from tasks.models import Annotation, AnnotationDraft, Prediction, Task
 from tasks.tests.factories import (
     AnnotationDraftFactory,
     AnnotationFactory,
     PredictionFactory,
     TaskFactory,
-    TaskLockFactory,
 )
 
 SECRET_DRAFT_TEXT = 'secret-draft-text'
@@ -83,7 +82,7 @@ class AnnotationAccessTests(APITestCase):
         self.assertEqual(annotation.completed_by_id, world.member_a.id)
         self.assertEqual(annotation.lead_time, 3.5)
 
-    def test_member_cannot_change_or_delete_another_annotation(self):
+    def test_member_can_change_and_delete_another_annotation(self):
         world = make_access_world()
         task = TaskFactory(project=world.project_1)
         original = [{'id': 'kept'}]
@@ -97,18 +96,33 @@ class AnnotationAccessTests(APITestCase):
         url = reverse('tasks:api-annotations:annotation-detail', kwargs={'pk': annotation.id})
         self.client.force_authenticate(world.member_a)
 
-        updated = self.client.patch(url, {'result': [], 'lead_time': 99}, format='json')
-        self.assertEqual(updated.status_code, 403)
+        updated = self.client.patch(url, {'result': [{'id': 'edited'}], 'lead_time': 9.5}, format='json')
+        self.assertEqual(updated.status_code, 200, updated.content)
         annotation.refresh_from_db()
         self.assertEqual(annotation.completed_by_id, world.member_b.id)
-        self.assertEqual(annotation.result, original)
-        self.assertEqual(annotation.lead_time, 1.5)
+        self.assertEqual(annotation.updated_by_id, world.member_a.id)
+        self.assertEqual(annotation.result, [{'id': 'edited'}])
+        self.assertEqual(annotation.lead_time, 9.5)
 
         deleted = self.client.delete(url)
-        self.assertEqual(deleted.status_code, 403)
-        annotation.refresh_from_db()
-        self.assertEqual(annotation.completed_by_id, world.member_b.id)
-        self.assertEqual(annotation.result, original)
+        self.assertEqual(deleted.status_code, 204, deleted.content)
+        self.assertFalse(Annotation.objects.filter(pk=annotation.id).exists())
+
+    def test_unassigned_user_cannot_change_or_delete_hidden_project_annotation(self):
+        world = make_access_world()
+        task = TaskFactory(project=world.project_1)
+        annotation = AnnotationFactory(
+            task=task,
+            project=world.project_1,
+            completed_by=world.member_a,
+            result=[{'id': 'kept'}],
+        )
+        url = reverse('tasks:api-annotations:annotation-detail', kwargs={'pk': annotation.id})
+        self.client.force_authenticate(world.unassigned)
+
+        self.assertEqual(self.client.patch(url, {'result': []}, format='json').status_code, 404)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.assertTrue(Annotation.objects.filter(pk=annotation.id).exists())
 
     def test_manager_update_keeps_original_author(self):
         world = make_access_world()
@@ -183,7 +197,7 @@ class AnnotationAccessTests(APITestCase):
         self.assertFalse(Annotation.objects.filter(task=task).exists())
         self.assertTrue(AnnotationDraft.objects.filter(id=draft.id).exists())
 
-    def test_own_draft_on_another_annotation_is_forbidden(self):
+    def test_own_draft_on_another_annotation_is_allowed_for_project_member(self):
         world = make_access_world()
         task = TaskFactory(project=world.project_1)
         annotation = AnnotationFactory(
@@ -192,19 +206,32 @@ class AnnotationAccessTests(APITestCase):
             completed_by=world.member_b,
             result=[{'id': 'kept'}],
         )
-        draft = AnnotationDraftFactory(task=task, user=world.member_a, annotation=annotation, result=[])
+        draft = AnnotationDraftFactory(task=task, user=world.member_a, annotation=annotation, result=[{'id': 'draft'}])
         self.client.force_authenticate(world.member_a)
         response = self.client.post(
             reverse('tasks:api:task-annotations', kwargs={'pk': task.id}),
-            {'result': [], 'draft_id': draft.id},
+            {'result': [{'id': 'submitted'}], 'draft_id': draft.id},
             format='json',
         )
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(Annotation.objects.filter(task=task).count(), 1)
-        annotation.refresh_from_db()
-        self.assertEqual(annotation.completed_by_id, world.member_b.id)
-        self.assertEqual(annotation.result, [{'id': 'kept'}])
-        self.assertTrue(AnnotationDraft.objects.filter(id=draft.id).exists())
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertFalse(AnnotationDraft.objects.filter(id=draft.id).exists())
+
+    def test_member_can_convert_another_annotation_to_draft_in_same_project(self):
+        world = make_access_world()
+        task = TaskFactory(project=world.project_1)
+        annotation = AnnotationFactory(
+            task=task,
+            project=world.project_1,
+            completed_by=world.member_b,
+            result=[{'id': 'kept'}],
+        )
+        self.client.force_authenticate(world.member_a)
+        response = self.client.post(
+            reverse('tasks:api-annotations:annotation-convert-to-draft', kwargs={'pk': annotation.id})
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertFalse(Annotation.objects.filter(pk=annotation.id).exists())
+        self.assertTrue(AnnotationDraft.objects.filter(pk=response.json()['id'], user=world.member_a).exists())
 
     def test_parent_mismatch_is_rejected(self):
         world = make_access_world()
@@ -277,46 +304,34 @@ class GroundTruthAccessTests(APITestCase):
         self.create_url = reverse('tasks:api:task-annotations', kwargs={'pk': self.task.id})
         self.client.force_authenticate(self.world.member_a)
 
-    def test_member_cannot_promote_own_annotation_or_change_task_metrics(self):
-        annotations_before = list(Annotation.objects.filter(task=self.task).order_by('id').values())
-        task_before = Task.objects.filter(pk=self.task.id).values().get()
-
-        response = self.client.patch(
+    def test_member_can_promote_and_demote_annotation_groundtruth(self):
+        promoted = self.client.patch(
             self.detail_url, {'ground_truth': True, 'result': [{'id': 'changed'}]}, format='json'
         )
+        self.assertEqual(promoted.status_code, 200, promoted.content)
+        self.own.refresh_from_db()
+        self.foreign.refresh_from_db()
+        self.assertTrue(self.own.ground_truth)
+        self.assertFalse(self.foreign.ground_truth)
+        self.assertEqual(self.own.result, [{'id': 'changed'}])
 
-        self.assertEqual(response.status_code, 403, response.content)
-        self.assertEqual(list(Annotation.objects.filter(task=self.task).order_by('id').values()), annotations_before)
-        self.assertEqual(Task.objects.filter(pk=self.task.id).values().get(), task_before)
+        demoted = self.client.patch(self.detail_url, {'ground_truth': False}, format='json')
+        self.assertEqual(demoted.status_code, 200, demoted.content)
+        self.own.refresh_from_db()
+        self.assertFalse(self.own.ground_truth)
 
-    def test_member_cannot_create_groundtruth_or_consume_draft_and_lock(self):
+    def test_member_can_create_groundtruth_annotation(self):
         draft = AnnotationDraftFactory(task=self.task, user=self.world.member_a, result=[])
-        lock = TaskLockFactory(task=self.task, user=self.world.member_a)
-        annotations_before = list(Annotation.objects.filter(task=self.task).order_by('id').values())
-        task_before = Task.objects.filter(pk=self.task.id).values().get()
-        self.world.member_a.refresh_from_db()
-        activity_before = self.world.member_a.activity_at
 
         response = self.client.post(
             self.create_url, {'ground_truth': True, 'result': [], 'draft_id': draft.id}, format='json'
         )
 
-        self.assertEqual(response.status_code, 403, response.content)
-        self.assertEqual(list(Annotation.objects.filter(task=self.task).order_by('id').values()), annotations_before)
-        self.assertEqual(Task.objects.filter(pk=self.task.id).values().get(), task_before)
-        self.assertTrue(AnnotationDraft.objects.filter(pk=draft.id).exists())
-        self.assertTrue(TaskLock.objects.filter(pk=lock.id).exists())
-        self.world.member_a.refresh_from_db()
-        self.assertEqual(self.world.member_a.activity_at, activity_before)
-
-    def test_member_cannot_demote_own_groundtruth(self):
-        Annotation.objects.filter(pk=self.own.id).update(ground_truth=True)
-
-        response = self.client.patch(self.detail_url, {'ground_truth': False}, format='json')
-
-        self.assertEqual(response.status_code, 403, response.content)
-        self.own.refresh_from_db()
-        self.assertTrue(self.own.ground_truth)
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertTrue(Annotation.objects.get(pk=response.json()['id']).ground_truth)
+        self.foreign.refresh_from_db()
+        self.assertFalse(self.foreign.ground_truth)
+        self.assertFalse(AnnotationDraft.objects.filter(pk=draft.id).exists())
 
     def test_member_can_edit_result_with_unchanged_false_groundtruth(self):
         for value in (False, 'false'):
