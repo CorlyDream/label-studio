@@ -224,7 +224,9 @@ class ImportAccessTests(APITestCase):
         self.client.force_authenticate(world.member_a)
 
         self.assertEqual(
-            self.client.get(reverse('projects:api:project-import-list', kwargs={'pk': world.project_1.id})).status_code,
+            self.client.get(
+                reverse('projects:api:project-import-list', kwargs={'pk': world.project_1.id})
+            ).status_code,
             200,
         )
         self.assertEqual(

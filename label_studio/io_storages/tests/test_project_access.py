@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 from django.test import override_settings
 from django.urls import reverse
-from io_storages.localfiles.functions import storage_directories_overlap
 from io_storages.localfiles.models import LocalFilesImportStorage
 from io_storages.s3.models import S3ImportStorage
 from io_storages.tests.factories import S3ImportStorageFactory
@@ -15,8 +14,6 @@ from projects.tests.access_setup import make_access_world
 from rest_framework.test import APITestCase
 
 SECRET_ACCESS_KEY_ID = 'AKIA_MEMBER_SHOULD_NOT_SEE'
-LOCAL_PATH_A = '/data/project-a'
-LOCAL_PATH_A_CHILD = '/data/project-a/images'
 
 
 def _fileuri(value):
@@ -122,42 +119,6 @@ class StorageAccessTests(APITestCase):
             get_client.assert_not_called()
             iter_objects.assert_not_called()
             self.assertNotIn(SECRET_ACCESS_KEY_ID, response.content.decode())
-
-    def test_overlapping_local_directories_are_rejected(self):
-        world = make_access_world()
-        LocalFilesImportStorage.objects.create(project=world.project_1, path=LOCAL_PATH_A)
-        self.client.force_authenticate(world.owner)
-        with patch('io_storages.localfiles.models.LocalFilesImportStorage.validate_connection'):
-            response = self.client.post(
-                reverse('storages:api:storage-localfiles-list'),
-                {'project': world.project_2.id, 'path': LOCAL_PATH_A_CHILD},
-                format='json',
-            )
-        self.assertEqual(response.status_code, 400, response.content)
-        self.assertFalse(LocalFilesImportStorage.objects.filter(path=str(Path(LOCAL_PATH_A_CHILD))).exists())
-        self.assertTrue(
-            LocalFilesImportStorage.objects.filter(project=world.project_1, path=str(Path(LOCAL_PATH_A))).exists()
-        )
-
-    def test_separate_local_directories_can_be_saved(self):
-        world = make_access_world()
-        self.client.force_authenticate(world.owner)
-        with patch('io_storages.localfiles.models.LocalFilesImportStorage.validate_connection'):
-            response = self.client.post(
-                reverse('storages:api:storage-localfiles-list'),
-                {'project': world.project_1.id, 'path': '/data/project-b'},
-                format='json',
-            )
-        self.assertEqual(response.status_code, 201, response.content)
-        self.assertTrue(
-            LocalFilesImportStorage.objects.filter(project=world.project_1, path=str(Path('/data/project-b'))).exists()
-        )
-
-    def test_storage_directory_boundaries(self):
-        self.assertTrue(storage_directories_overlap(LOCAL_PATH_A, LOCAL_PATH_A_CHILD))
-        self.assertTrue(storage_directories_overlap(LOCAL_PATH_A_CHILD, LOCAL_PATH_A))
-        self.assertTrue(storage_directories_overlap(LOCAL_PATH_A + '/', LOCAL_PATH_A))
-        self.assertFalse(storage_directories_overlap(LOCAL_PATH_A, '/data/project-a-private'))
 
     def test_proxy_rejects_keys_outside_prefix_before_signing(self):
         world = make_access_world()

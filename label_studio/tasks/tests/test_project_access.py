@@ -212,7 +212,9 @@ class PredictionAccessTests(APITestCase):
         self.client.force_authenticate(self.world.member_a)
         hidden_url = reverse('tasks:api-predictions:prediction-detail', kwargs={'pk': self.hidden.id})
         self.assertIn(self.client.get(hidden_url).status_code, (403, 404))
-        self.assertIn(self.client.patch(hidden_url, {'model_version': 'forged'}, format='json').status_code, (403, 404))
+        self.assertIn(
+            self.client.patch(hidden_url, {'model_version': 'forged'}, format='json').status_code, (403, 404)
+        )
         self.assertIn(self.client.delete(hidden_url).status_code, (403, 404))
 
         hidden_task = TaskFactory(project=self.world.project_2)

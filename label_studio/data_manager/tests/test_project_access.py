@@ -58,9 +58,7 @@ class DataManagerAccessTests(APITestCase):
 
         hidden_columns = self.client.get(reverse('data_manager:dm-columns'), {'project': world.project_2.id})
         hidden_state = self.client.get(reverse('data_manager:dm-project'), {'project': world.project_2.id})
-        hidden_view_detail = self.client.get(
-            reverse('data_manager:api:view-detail', kwargs={'pk': hidden_view.id})
-        )
+        hidden_view_detail = self.client.get(reverse('data_manager:api:view-detail', kwargs={'pk': hidden_view.id}))
         self.assertIn(hidden_columns.status_code, (403, 404))
         self.assertIn(hidden_state.status_code, (403, 404))
         self.assertIn(hidden_view_detail.status_code, (403, 404))

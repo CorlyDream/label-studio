@@ -62,22 +62,6 @@ def is_within_storage(directory: str, storage_path: str) -> bool:
     return directory == root or directory.startswith(root + os.sep)
 
 
-def storage_directories_overlap(path_a: str, path_b: str) -> bool:
-    """Return whether two local storage directories share a directory boundary.
-
-    Responsibility: detect equal paths and a directory that contains the other
-    after ``normalize_storage_path``.
-
-    Boundary: a sibling whose name only shares a string prefix does not overlap.
-    This does not read the filesystem or decide which user may save a storage.
-    """
-    left = normalize_storage_path(path_a)
-    right = normalize_storage_path(path_b)
-    if not left or not right:
-        return False
-    return is_within_storage(left, right) or is_within_storage(right, left)
-
-
 def project_local_files_resolver(project) -> Callable[[str], Optional[str]]:
     """Build the SDK converter's Local Storage resolver for exports of ``project``.
 
