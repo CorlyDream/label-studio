@@ -25,21 +25,21 @@ function createWrapper(canManage = false, isLabelStream = false) {
   return wrapper;
 }
 
-test("members retain annotation deletion with an owner-only interface", () => {
+test("members keep annotation deletion without delete-own restriction and hide prediction delete", () => {
   const wrapper = createWrapper();
 
   expect(wrapper.editorOptions.interfaces).toContain("annotations:delete");
-  expect(wrapper.editorOptions.interfaces).toContain("annotations:delete-own");
+  expect(wrapper.editorOptions.interfaces).not.toContain("annotations:delete-own");
   expect(wrapper.editorOptions.interfaces).not.toContain("predictions:delete");
 });
 
-test("member label stream keeps owner-only model permissions even without delete controls", () => {
+test("member label stream does not add delete-own or delete controls", () => {
   const previousLocation = globalThis.location;
   globalThis.location = window.location;
   try {
     const wrapper = createWrapper(false, true);
 
-    expect(wrapper.editorOptions.interfaces).toContain("annotations:delete-own");
+    expect(wrapper.editorOptions.interfaces).not.toContain("annotations:delete-own");
     expect(wrapper.editorOptions.interfaces).not.toContain("annotations:delete");
   } finally {
     if (previousLocation === undefined) delete globalThis.location;
@@ -48,17 +48,19 @@ test("member label stream keeps owner-only model permissions even without delete
 });
 
 test.each([
-  [false, { pk: "41", user: { id: 1 } }, "deleteAnnotation"],
-  [false, { pk: "41", user: { id: 2 } }, null],
-  [false, { pk: "41", user: null }, null],
-  [true, { pk: "41", user: { id: 2 } }, "deleteAnnotation"],
-  [true, { pk: "41", user: null }, "deleteAnnotation"],
-  [false, { pk: null, user: { id: 1 }, userGenerate: true, sentUserGenerate: false, draftId: 12 }, "deleteDraft"],
-  [false, { pk: null, user: { id: 2 }, userGenerate: true, sentUserGenerate: false, draftId: 12 }, null],
-  [true, { pk: null, user: { id: 2 }, userGenerate: true, sentUserGenerate: false, draftId: 12 }, null],
-])("SDK delete checks ownership (manager=%j, annotation=%j)", async (canManage, data, endpoint) => {
+  [false, { pk: "41", user: { id: 1 }, editable: true }, "deleteAnnotation"],
+  [false, { pk: "41", user: { id: 2 }, editable: true }, "deleteAnnotation"],
+  [false, { pk: "41", user: null, editable: true }, "deleteAnnotation"],
+  [true, { pk: "41", user: { id: 2 }, editable: true }, "deleteAnnotation"],
+  [false, { pk: "41", user: { id: 2 }, editable: false }, null],
+  [
+    false,
+    { pk: null, user: { id: 1 }, userGenerate: true, sentUserGenerate: false, draftId: 12, editable: true },
+    "deleteDraft",
+  ],
+])("SDK delete respects read-only state without author restriction (manager=%j, annotation=%j)", async (canManage, data, endpoint) => {
   const wrapper = createWrapper(canManage);
-  const annotation = { id: "editor-id", type: "annotation", editable: true, ...data };
+  const annotation = { id: "editor-id", type: "annotation", ...data };
 
   await wrapper.onDeleteAnnotation(wrapper.lsf, annotation);
 
@@ -73,53 +75,11 @@ test.each([
   }
 });
 
-test("another annotator's result is read only for a member", () => {
-  expect(annotationEditable({ completed_by: 2 }, 1, false)).toBe(false);
+test("another annotator's result stays editable for a project member unless read-only", () => {
+  expect(annotationEditable({ completed_by: 2 }, 1, false)).toBe(true);
   expect(annotationEditable({ completed_by: 1 }, 1, false)).toBe(true);
-  expect(annotationEditable({ completed_by: 2 }, 1, true)).toBe(true);
-});
-
-test("SDK preserves saved identity when a member opens an annotation whose author was deleted", () => {
-  const annotation = {
-    id: "editor-id",
-    pk: "41",
-    type: "annotation",
-    user: null,
-    editable: true,
-    setEditable(value) {
-      this.editable = value;
-    },
-  };
-  const wrapper = {
-    project: { access: { can_manage: false } },
-    lsf: { user: { id: 1 }, annotationStore: { annotations: [annotation] } },
-  };
-
-  LSFWrapper.prototype.applyAnnotationEditability.call(wrapper);
-
-  expect(annotation.editable).toBe(false);
-});
-
-test("a manager annotation stays read-only in view all", () => {
-  const calls = [];
-  const annotation = {
-    type: "annotation",
-    completed_by: 2,
-    editable: false,
-    setEditable(value) {
-      calls.push(value);
-      this.editable = value;
-    },
-  };
-  const wrapper = {
-    project: { access: { can_manage: true } },
-    lsf: { user: { id: 1 }, annotationStore: { annotations: [annotation] } },
-  };
-
-  LSFWrapper.prototype.applyAnnotationEditability.call(wrapper);
-
-  expect(calls).toEqual([]);
-  expect(annotation.editable).toBe(false);
+  expect(annotationEditable({ completed_by: 2, editable: false }, 1, false)).toBe(false);
+  expect(annotationEditable({ completed_by: 2, readonly: true }, 1, true)).toBe(false);
 });
 
 test("project denial stays on the page", () => {

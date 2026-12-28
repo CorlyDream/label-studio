@@ -128,13 +128,13 @@ class TestProjectAccess(TestCase):
         self.assertFalse(can_manage_project(world.owner, world.project_1))
         self.assertFalse(can_access_project(world.owner, world.project_2))
 
-    def test_annotation_modify_follows_author_or_manager(self):
+    def test_annotation_modify_follows_project_access(self):
         world = make_access_world()
         task = TaskFactory(project=world.project_1)
         own = AnnotationFactory(task=task, project=world.project_1, completed_by=world.member_a)
         others = AnnotationFactory(task=task, project=world.project_1, completed_by=world.creator)
         self.assertTrue(can_modify_annotation(world.member_a, own))
-        self.assertFalse(can_modify_annotation(world.member_a, others))
+        self.assertTrue(can_modify_annotation(world.member_a, others))
         self.assertTrue(can_modify_annotation(world.owner, others))
         self.assertTrue(can_modify_annotation(world.creator, own))
         self.assertFalse(can_modify_annotation(world.member_b, own))

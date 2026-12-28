@@ -149,7 +149,7 @@ def _drop_privileged_account_fields(request):
 class UserAPI(viewsets.ModelViewSet):
     serializer_class = UserSerializer
     permission_required = ViewClassPermission(
-        GET=all_permissions.organizations_change,
+        GET=all_permissions.organizations_view,
         PUT=all_permissions.organizations_change,
         POST=all_permissions.organizations_change,
         PATCH=all_permissions.organizations_view,
@@ -158,7 +158,10 @@ class UserAPI(viewsets.ModelViewSet):
     http_method_names = ['get', 'post', 'head', 'patch', 'delete']
 
     def get_queryset(self):
-        return User.objects.filter(organizations=self.request.user.active_organization)
+        org = self.request.user.active_organization
+        if org is None or not org.has_permission(self.request.user):
+            return User.objects.none()
+        return User.objects.filter(organizations=org)
 
     def get_object(self):
         """Load one user and check the declared action on a resolvable object.
@@ -166,10 +169,9 @@ class UserAPI(viewsets.ModelViewSet):
         Responsibility: PATCH of another account is ``PermissionDenied`` before
         a self check can hide that account.
 
-        Boundary: PATCH checks the user row (``organizations.view``). Other
-        methods check the caller's active organization, because
-        ``organizations.change`` cannot resolve a ``User``. Avatar actions
-        check the caller. Does not call ``user.has_perm``.
+        Boundary: PATCH checks the user row (``organizations.view``). GET and
+        organization-level write methods check the caller's active organization.
+        Avatar actions check the caller. Does not call ``user.has_perm``.
         """
         queryset = self.filter_queryset(self.get_queryset())
         lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field

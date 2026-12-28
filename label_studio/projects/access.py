@@ -159,19 +159,16 @@ def _annotation_project(annotation):
 def can_modify_annotation(user, annotation) -> bool:
     """Return whether the user may change or delete this submitted annotation.
 
-    Responsibility: author and manager write rights for one annotation.
+    Responsibility: project-level write rights for submitted annotations.
 
-    Boundary: the author may modify it only when they can access the
-    annotation's project. Any other user may modify it only when they can
-    manage that project. Users outside the project, including staff and
-    superusers without those rights, are denied.
+    Boundary: any user who can access the annotation's project may modify or
+    delete it, regardless of original authorship. Users outside the project,
+    including staff and superusers without access, are denied.
     """
     project = _annotation_project(annotation)
     if project is None:
         return False
-    if getattr(annotation, 'completed_by_id', None) == getattr(user, 'id', None):
-        return can_access_project(user, project)
-    return can_manage_project(user, project)
+    return can_access_project(user, project)
 
 
 def draft_visible_to(user, draft) -> bool:

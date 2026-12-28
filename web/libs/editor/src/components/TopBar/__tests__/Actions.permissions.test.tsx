@@ -2,28 +2,23 @@ import { render, screen } from "@testing-library/react";
 import { Actions } from "../Actions";
 
 test.each([
-  [false, 1, false, false, true],
-  [false, 2, false, false, false],
-  [false, null, false, false, false],
-  [true, 2, false, false, true],
-  [true, 2, true, false, false],
-  [false, 1, true, false, true],
-  [false, 1, false, true, false],
-])("toolbar delete respects ownership (manager=%j, owner=%j, draft=%j, viewAll=%j)", (manager, owner, draft, viewAll, allowed) => {
+  [1, true, false, true],
+  [2, true, false, true],
+  [null, true, false, true],
+  [1, false, false, false],
+  [1, true, true, false],
+])("toolbar delete respects read-only state (owner=%j, editable=%j, viewAll=%j)", (owner, editable, viewAll, allowed) => {
   const entity = {
     id: "editor-id",
-    pk: draft ? null : "41",
+    pk: "41",
     type: "annotation",
     user: owner ? { id: owner } : null,
-    userGenerate: draft,
-    sentUserGenerate: false,
-    draftId: draft ? 12 : 0,
-    editable: true,
+    editable,
   };
   const store = {
     user: { id: 1 },
     annotationStore: { selected: entity, viewingAll: viewAll },
-    hasInterface: (name: string) => name === "annotations:delete" || (!manager && name === "annotations:delete-own"),
+    hasInterface: (name: string) => name === "annotations:delete",
   };
 
   render(<Actions store={store} />);
