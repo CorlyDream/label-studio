@@ -104,9 +104,7 @@ def test_existing_cloud_validation_preserves_redacted_credentials(model, route, 
     validated_credentials = []
 
     def fake_get_client(self, *args, **kwargs):
-        validated_credentials.append(
-            (self.aws_access_key_id, self.aws_secret_access_key, self.aws_session_token)
-        )
+        validated_credentials.append((self.aws_access_key_id, self.aws_secret_access_key, self.aws_session_token))
         return cloud_client
 
     with patch.object(model, 'get_client', autospec=True, side_effect=fake_get_client):

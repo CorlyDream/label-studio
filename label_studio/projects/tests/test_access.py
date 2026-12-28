@@ -123,7 +123,9 @@ class TestProjectAccess(TestCase):
         self.assertEqual(list(visible_projects(world.creator)), [])
         self.assertEqual(list(visible_projects(world.member_a)), [])
 
-        OrganizationMember.objects.filter(user=world.owner, organization=world.organization).update(deleted_at=deleted_at)
+        OrganizationMember.objects.filter(user=world.owner, organization=world.organization).update(
+            deleted_at=deleted_at
+        )
         self.assertFalse(can_create_project(world.owner))
         self.assertFalse(can_manage_project(world.owner, world.project_1))
         self.assertFalse(can_access_project(world.owner, world.project_2))

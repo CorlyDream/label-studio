@@ -1,6 +1,5 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { GridView, GridCell, GridHeader, GridDataGroup } from "../GridView";
-import * as mst from "mobx-state-tree";
 import { configure } from "mobx";
 import * as mst from "mobx-state-tree";
 import type React from "react";

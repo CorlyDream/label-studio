@@ -36,7 +36,9 @@ class WebhookAccessTests(APITestCase):
     def test_member_save_does_not_validate_before_permission(self):
         world = make_access_world()
         self.client.force_authenticate(world.member_a)
-        with patch('webhooks.serializers.WebhookSerializer.validate_url', return_value=PROJECT_WEBHOOK_URL) as validate_url:
+        with patch(
+            'webhooks.serializers.WebhookSerializer.validate_url', return_value=PROJECT_WEBHOOK_URL
+        ) as validate_url:
             response = self.client.post(
                 reverse('webhooks:api:webhook-list'),
                 {
@@ -125,5 +127,7 @@ class WebhookAccessTests(APITestCase):
         webhook.refresh_from_db()
         self.assertEqual(webhook.url, 'https://example.com/owner-replaced-webhook')
         self.assertTrue(
-            Webhook.objects.filter(organization=world.organization, project=None, url='https://example.com/owner-org-webhook').exists()
+            Webhook.objects.filter(
+                organization=world.organization, project=None, url='https://example.com/owner-org-webhook'
+            ).exists()
         )

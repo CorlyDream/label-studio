@@ -68,11 +68,7 @@ def _projects_matching(user, project_filter) -> QuerySet:
     """
     if not _account_can_use_active_organization(user):
         return Project.objects.none()
-    return (
-        Project.objects.filter(project_filter(user))
-        .filter(_live_organization_member_filter(user))
-        .distinct()
-    )
+    return Project.objects.filter(project_filter(user)).filter(_live_organization_member_filter(user)).distinct()
 
 
 def visible_projects(user) -> QuerySet:

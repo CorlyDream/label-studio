@@ -113,9 +113,7 @@ def _permission_pairs(cls, action_maps):
             continue
         routed = True
         items = [
-            (method.upper(), action)
-            for method, action in actions.items()
-            if method.lower() not in _SKIPPED_METHODS
+            (method.upper(), action) for method, action in actions.items() if method.lower() not in _SKIPPED_METHODS
         ]
         for item in items:
             if item not in seen:
