@@ -293,13 +293,15 @@ def resolve_own_collection_export_storage(url, project):
 
     if not isinstance(url, str):
         return None
-    storage_objects = [
-        storage
-        for storage in sorted(project.get_all_export_storage_objects, key=_is_refused)
-        if storage.can_resolve_url(url)
-    ]
+    remaining = list(project.get_all_export_storage_objects)
+    seen = set()
     fallback = None
-    for storage in storage_objects:
+    while remaining:
+        storage = get_storage_by_url(url, remaining)
+        if storage is None or id(storage) in seen:
+            break
+        seen.add(id(storage))
+        remaining = [candidate for candidate in remaining if candidate is not storage]
         uri = parse_bucket_uri(url, storage)
         if uri is None or not is_own_collection_key(uri.path, project.organization_id, project.id):
             logger.warning(f'Refusing export-storage resolution outside project {project.id} own collection folder')
