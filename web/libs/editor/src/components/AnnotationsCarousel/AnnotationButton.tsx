@@ -27,6 +27,7 @@ import {
   type SharedAnnotation,
   resolveClassicEntityReviewState,
 } from "@humansignal/core";
+import { isDefined } from "@humansignal/core/lib/utils/helpers";
 import {
   emitAnnotationCreated,
   emitAnnotationTabSelected,
@@ -38,6 +39,7 @@ import {
   applyAnnotationHydrationFromApi,
 } from "@humansignal/core/lib/utils/annotationLazyHydration";
 import { isUserComplete, useResolveUser } from "@humansignal/core/hooks/useResolveUser";
+import { isFF } from "../../utils/feature-flags";
 import { useAnnotationFetcher } from "../../hooks/useAnnotationQuery";
 
 interface AnnotationButtonInterface {
@@ -124,9 +126,8 @@ const AnnotationButtonInner = injector(
       });
 
       const entityIsAlive = entity ? isAlive(entity) : false;
+      const isPrediction = entityIsAlive ? entity.type === "prediction" : false;
       const infoIsHidden = annotationStore?.store?.hasInterface?.("annotations:hide-info");
-      const canDeleteAnnotation =
-        entityIsAlive && !annotationStore?.viewingAll && entity?.editable !== false && !entity?.readonly;
 
       // Building the shared shape every render keeps MobX subscriptions on the entity's
       // live properties — memoizing on the entity reference would make the strip stop
@@ -142,7 +143,7 @@ const AnnotationButtonInner = injector(
         () => ({
           groundTruthEnabled: Boolean(capabilities.groundTruthEnabled),
           enableCreateAnnotation: Boolean(capabilities.enableCreateAnnotation),
-          enableAnnotationDelete: Boolean(capabilities.enableAnnotationDelete) && canDeleteAnnotation,
+          enableAnnotationDelete: Boolean(capabilities.enableAnnotationDelete),
           enablePredictionDelete: Boolean(capabilities.enablePredictionDelete),
           enableAnnotations: capabilities.enableAnnotations !== false,
           enablePredictions: capabilities.enablePredictions !== false,
@@ -156,7 +157,7 @@ const AnnotationButtonInner = injector(
           enablePerformanceDashboard: isLSE && hasProjectId,
           showUserInfo: !infoIsHidden,
         }),
-        [capabilities, store, isLSE, hasProjectId, infoIsHidden, canDeleteAnnotation],
+        [capabilities, store, isLSE, hasProjectId, infoIsHidden],
       );
 
       const handlers: AnnotationActionHandlers = useMemo(

@@ -10,6 +10,7 @@ import {
   ProhibitIcon,
 } from "@humansignal/icons";
 import { Avatar, Button, Dropdown, EmptyState, Tooltip } from "@humansignal/ui";
+import { getProjectUiVisibility } from "@humansignal/core/lib/utils/project-ui-visibility";
 import { Menu, Pagination } from "../../components";
 import { cn } from "../../utils/bem";
 import { absoluteURL } from "../../utils/helpers";
@@ -119,7 +120,7 @@ const ProjectCard = ({ project }) => {
               <Dropdown.Trigger
                 content={
                   <Menu contextual>
-                    {project.access?.can_manage === true && (
+                    {getProjectUiVisibility(project).showProjectCardSettings && (
                       <Menu.Item href={`/projects/${project.id}/settings`}>Settings</Menu.Item>
                     )}
                     <Menu.Item href={`/projects/${project.id}/data?labeling=1`}>Label</Menu.Item>

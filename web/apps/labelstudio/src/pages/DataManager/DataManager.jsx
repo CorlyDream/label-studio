@@ -12,6 +12,7 @@ import { isDefined } from "../../utils/helpers";
 import { ImportModal } from "../CreateProject/Import/ImportModal";
 import { ExportPage } from "../ExportPage/ExportPage";
 import { clearProjectHotkeysRuntime } from "@humansignal/app-common/pages/AccountSettings/hooks/useHotkeys";
+import { getProjectUiVisibility } from "@humansignal/core/lib/utils/project-ui-visibility";
 import { ImageUpload } from "./ImageUpload";
 import { initializeDataManager } from "./initializeDataManager";
 import { useReloadDataManagerOnProjectChange } from "./useReloadDataManagerOnProjectChange";
@@ -52,8 +53,7 @@ export const DataManagerPage = ({ ...props }) => {
 
     const generation = initGenerationRef.current;
 
-    // Annotation discovery exposes IDs only and is available to project members.
-    const mlBackends = await api.callApi("mlInteractiveBackends", {
+    const mlBackends = await api.callApi("mlBackends", {
       params: { project: project.id },
     });
 
@@ -277,6 +277,7 @@ DataManagerPage.context = ({ dmRef }) => {
 
   useEffect(() => {
     if (dmRef) {
+      if (dmRef.mode) setMode(dmRef.mode);
       dmRef.on("modeChanged", onDMModeChanged);
     }
 
@@ -285,9 +286,11 @@ DataManagerPage.context = ({ dmRef }) => {
     };
   }, [dmRef, project]);
 
+  const uiVisibility = getProjectUiVisibility(project);
+
   return project && project.id ? (
     <Space size="small">
-      {mode === "explorer" && project.access?.can_annotate && String(dmRef?.projectId) === String(project.id) && (
+      {mode === "explorer" && uiVisibility.showImageUpload && String(dmRef?.projectId) === String(project.id) && (
         <ImageUpload
           key={project.id}
           projectId={project.id}
@@ -305,7 +308,7 @@ DataManagerPage.context = ({ dmRef }) => {
         </Button>
       )}
 
-      {project.access?.can_manage !== false &&
+      {uiVisibility.showSettingsButton &&
         Object.entries(links).map(([path, label]) => (
           <Link
             key={path}
