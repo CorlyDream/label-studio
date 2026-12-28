@@ -9,7 +9,6 @@ from django.test import TransactionTestCase
 from django.utils import timezone
 from organizations.tests.factories import OrganizationFactory
 from projects.models import ProjectMember
-from projects.tests.factories import ProjectFactory
 from users.tests.factories import UserFactory
 
 
@@ -22,8 +21,12 @@ class TestProjectMemberAccessMigration(TransactionTestCase):
         call_command('migrate', 'projects', '0038', interactive=False, verbosity=0)
         organization = OrganizationFactory()
         user = UserFactory(active_organization=organization)
-        project = ProjectFactory(organization=organization, created_by=organization.created_by)
-        historical_member = self._historical_project_member()
+        historical_project, historical_member = self._historical_models()
+        project = historical_project.objects.create(
+            title='Historical Migration Project',
+            organization_id=organization.id,
+            created_by_id=organization.created_by_id,
+        )
 
         smaller = historical_member.objects.create(project_id=project.id, user_id=user.id, enabled=True)
         larger = historical_member.objects.create(project_id=project.id, user_id=user.id, enabled=True)
@@ -49,7 +52,13 @@ class TestProjectMemberAccessMigration(TransactionTestCase):
         self.assertGreater(min(stored, key=lambda row: row.pk).created_at, expected_created)
         self.assertEqual(max(stored, key=lambda row: row.pk).updated_at, expected_updated)
 
-        call_command('migrate', 'projects', '0039', interactive=False, verbosity=0)
+        call_command(
+            'migrate',
+            'projects',
+            '0039_projectmember_unique_and_historical_disable',
+            interactive=False,
+            verbosity=0,
+        )
 
         remaining = list(ProjectMember.objects.filter(project_id=project.id, user_id=user.id).order_by('pk'))
         self.assertEqual([row.pk for row in remaining], [smaller.pk])
@@ -63,7 +72,7 @@ class TestProjectMemberAccessMigration(TransactionTestCase):
         survivor.refresh_from_db()
         self.assertTrue(survivor.enabled)
 
-    def _historical_project_member(self):
+    def _historical_models(self):
         executor = MigrationExecutor(connection)
         state = executor.loader.project_state(('projects', '0038_projectimport_list_indexes_async'))
-        return state.apps.get_model('projects', 'ProjectMember')
+        return state.apps.get_model('projects', 'Project'), state.apps.get_model('projects', 'ProjectMember')

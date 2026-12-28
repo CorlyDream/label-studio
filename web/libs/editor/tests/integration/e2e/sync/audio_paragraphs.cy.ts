@@ -138,7 +138,6 @@ describe("Sync: Audio Paragraphs", () => {
   beforeEach(() => {
     LabelStudio.addFeatureFlagsOnPageLoad({
       ff_front_dev_2715_audio_3_280722_short: true,
-      fflag_feat_front_lsdv_e_278_contextual_scrolling_short: true,
       fflag_feat_front_bros_199_enable_select_all_in_ner_phrase_short: false,
     });
 
@@ -150,7 +149,6 @@ describe("Sync: Audio Paragraphs", () => {
     beforeEach(() => {
       LabelStudio.addFeatureFlagsOnPageLoad({
         ff_front_dev_2715_audio_3_280722_short: true,
-        fflag_feat_front_lsdv_e_278_contextual_scrolling_short: true,
       });
     });
 
@@ -414,10 +412,7 @@ describe("Sync: Audio Paragraphs", () => {
     });
 
     AudioView.playButton.click();
-    // Auto-scroll needs time to move; no stable DOM signal for "scrolled enough"
-    cy.wait(5100);
-
-    cy.get('[data-testid="phrases-wrapper"]').then(($el) => {
+    cy.get('[data-testid="phrases-wrapper"]', { timeout: 10000 }).should(($el) => {
       expect($el[0].scrollTop).to.be.greaterThan(100);
     });
   });
@@ -433,15 +428,19 @@ describe("Sync: Audio Paragraphs", () => {
     });
 
     AudioView.playButton.click();
-    cy.wait(3000);
+    cy.get('[data-testid="phrases-wrapper"]', { timeout: 10000 }).should(($el) => {
+      expect($el[0].scrollTop).to.be.greaterThan(0);
+    });
 
     AudioView.clickAt(0, 0);
-    cy.wait(1000);
+    cy.get("audio", { timeout: 5000 }).should(([audio]) => {
+      expect(audio.currentTime).to.be.lessThan(2);
+    });
 
     AudioView.pauseButton.click();
-    cy.wait(1000);
+    AudioView.waitForPlayState(false, 8000, false);
 
-    cy.get('[data-testid="phrases-wrapper"]').then(($el) => {
+    cy.get('[data-testid="phrases-wrapper"]', { timeout: 5000 }).should(($el) => {
       const scrollTop = $el[0].scrollTop;
       // After seek-to-start, list should stay near the top (viewport-dependent; allow small scroll)
       expect(scrollTop).to.be.greaterThan(0);
@@ -517,7 +516,6 @@ describe("Sync: Audio Paragraphs", () => {
     beforeEach(() => {
       LabelStudio.addFeatureFlagsOnPageLoad({
         ff_front_dev_2715_audio_3_280722_short: true,
-        fflag_feat_front_lsdv_e_278_contextual_scrolling_short: false,
         fflag_feat_front_bros_199_enable_select_all_in_ner_phrase_short: false,
       });
     });

@@ -1,3 +1,4 @@
+// @isolated-modules
 import "../../../tags/visual/View";
 import "../../../tags/object/Image/Image";
 import "../../../tags/control/BrushLabels";

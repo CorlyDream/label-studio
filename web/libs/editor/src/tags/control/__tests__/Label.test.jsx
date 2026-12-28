@@ -40,16 +40,17 @@ beforeEach(() => {
   });
 });
 
-mockModule("../../../components/Infomodal/Infomodal", () => ({
-  __esModule: true,
-  __skipMerge: true,
-  default: { error: mock(), warning: mock(), success: mock(), info: mock() },
-}));
+import InfoModal from "../../../components/Infomodal/Infomodal";
+beforeEach(() => {
+  spyOn(InfoModal, "warning").mockImplementation(() => {});
+});
 
 import ToolsManager from "../../../tools/Manager";
-spyOn(ToolsManager, "getInstance").mockReturnValue({
-  findSelectedTool: mock(() => null),
-  selectTool: mock(),
+beforeEach(() => {
+  spyOn(ToolsManager, "getInstance").mockReturnValue({
+    findSelectedTool: mock(() => null),
+    selectTool: mock(),
+  });
 });
 
 const CONFIG_WITH_LABELS = `<View>
@@ -256,7 +257,6 @@ describe("Label model", () => {
   });
 
   it("toggleSelected shows warning when maxUsages would be exceeded", () => {
-    const InfoModal = require("../../../components/Infomodal/Infomodal").default;
     const storeRef = { task: { dataObj: { text: "Hi" } } };
     const config = Tree.treeToModel(
       `<View><Labels name="l" toName="t" maxUsages="1"><Label value="A" /></Labels><Text name="t" value="$text" /></View>`,
@@ -536,6 +536,23 @@ describe("HtxLabelView", () => {
     const el = document.querySelector("strong");
     expect(el).toBeInTheDocument();
     expect(el).toHaveTextContent("Bold");
+  });
+
+  it("removes form actions and re-parsable markup from html", () => {
+    const item = createMockItem({
+      _value: "Fallback",
+      html: '<form><button formaction="javascript:alert(1)">go</button></form><noscript>&lt;/noscript&gt;&lt;img src=x onerror=alert(1)&gt;</noscript>',
+    });
+    const store = createMockStore();
+    render(
+      <Provider store={store}>
+        <HtxLabelView item={item} />
+      </Provider>,
+    );
+    expect(document.querySelector("[formaction]")).toBeNull();
+    expect(document.querySelector("form")).toBeNull();
+    expect(document.querySelector("[onerror]")).toBeNull();
+    expect(screen.getByText("go")).toBeInTheDocument();
   });
 
   it("renders label when hint is set (wrapped in Tooltip)", () => {

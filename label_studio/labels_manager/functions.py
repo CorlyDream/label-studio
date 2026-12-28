@@ -1,23 +1,26 @@
+from core.utils.iterators import iterate_queryset
 from django.db import transaction
 from tasks.models import Annotation
 
 
-def bulk_update_label(old_label, new_label, organization, project=None, projects=None):
-    """Rewrite a label in saved annotations of ``organization``.
+def bulk_update_label(old_label, new_label, organization, project=None, projects=None, project_ids=None):
+    """Replace old_label with new_label in annotation results.
 
-    ``project`` limits the rewrite to one project. ``projects`` (a queryset of
-    pks or projects) limits it to those projects; ``None`` means no extra limit.
+    Scope is `project` when given, else `projects` / `project_ids`. Callers acting for a user must pass
+    one of them: without any scope, every annotation in the organization is rewritten (FIT-3296).
     """
     annotations = Annotation.objects.filter(project__organization=organization)
     if projects is not None:
         annotations = annotations.filter(project__in=projects)
     if project is not None:
         annotations = annotations.filter(project=project)
+    elif project_ids is not None:
+        annotations = annotations.filter(project_id__in=project_ids)
 
     updated_count = 0
     with transaction.atomic():
         update_annotations = []
-        for annotation in annotations.only('result').all():
+        for annotation in iterate_queryset(annotations.only('result', 'task_id')):
             result = annotation.result
 
             updated_result = []
@@ -38,4 +41,9 @@ def bulk_update_label(old_label, new_label, organization, project=None, projects
 
         if update_annotations:
             Annotation.objects.bulk_update(update_annotations, ['result'])
+            # bulk_update skips Annotation.save() -> update_task(); the rewritten results are exported, so bump
+            # Task.updated_at for incremental exports (FIT-3092).
+            from tasks.functions import touch_tasks_updated_at
+
+            touch_tasks_updated_at(annotation.task_id for annotation in update_annotations)
     return updated_count

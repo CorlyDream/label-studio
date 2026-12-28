@@ -168,9 +168,7 @@ class OrganizationAccessTests(APITestCase):
             project['title'] for projects in view._get_created_projects_map().values() for project in projects
         ]
         contributed_titles = [
-            project['title']
-            for projects in view._get_contributed_to_projects_map().values()
-            for project in projects
+            project['title'] for projects in view._get_contributed_to_projects_map().values() for project in projects
         ]
         self.assertNotIn('hidden-from-member-list', created_titles)
         self.assertNotIn('hidden-from-member-list', contributed_titles)

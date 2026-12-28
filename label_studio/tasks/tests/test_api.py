@@ -17,7 +17,7 @@ class TestTaskAPI(APITestCase):
         cls.user = cls.organization.created_by
 
     def test_get_task(self):
-        task = TaskFactory(project=self.project, data={'text': 'test'})
+        task = TaskFactory(project=self.project, data={'text': 'test'}, import_id=4242)
 
         self.client.force_authenticate(user=self.user)
         response = self.client.get(f'/api/tasks/{task.id}/')
@@ -50,6 +50,7 @@ class TestTaskAPI(APITestCase):
             'avg_lead_time': None,
             'cancelled_annotations': 0,
             'inner_id': task.inner_id,
+            'import_id': 4242,
             'storage_filename': None,
             'comment_authors': [],
             'comment_count': 0,
@@ -93,6 +94,7 @@ class TestTaskAPI(APITestCase):
             'total_predictions': 0,
             'cancelled_annotations': 0,
             'inner_id': task.inner_id,
+            'import_id': None,
             'comment_authors': [],
             'comment_count': 0,
             'last_comment_updated_at': None,
@@ -937,3 +939,35 @@ class TestAnnotationConvertToDraftAPI(APITestCase):
                 assert response.status_code == 201, response.content
                 assert not Annotation.objects.filter(id=annotation.id).exists()
                 assert AnnotationDraft.objects.get(id=response.json()['id']).user_id == caller.id
+
+
+class TestAnnotationCreateUserActivity(APITestCase):
+    """UTC-1813: creating an annotation updates only the user's activity_at column."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.organization = OrganizationFactory()
+        cls.project = ProjectFactory(organization=cls.organization)
+        cls.user = cls.organization.created_by
+
+    def test_annotation_create_writes_only_activity_at_on_user(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from users.models import User
+
+        task = TaskFactory(project=self.project)
+        self.client.force_authenticate(user=self.user)
+        activity_before = User.objects.get(pk=self.user.pk).activity_at
+
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.post(f'/api/tasks/{task.id}/annotations/', {'result': []}, format='json')
+
+        assert response.status_code == 201, response.content
+        user_table = User._meta.db_table
+        user_updates = [
+            q['sql'] for q in ctx.captured_queries if q['sql'].upper().startswith(f'UPDATE "{user_table.upper()}"')
+        ]
+        assert len(user_updates) == 1, user_updates
+        set_clause = user_updates[0].split(' SET ', 1)[1].split(' WHERE ', 1)[0]
+        assert set_clause.count('= ') == 1 and '"activity_at"' in set_clause, user_updates[0]
+        assert User.objects.get(pk=self.user.pk).activity_at > activity_before

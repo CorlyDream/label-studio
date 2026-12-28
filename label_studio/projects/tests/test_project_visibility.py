@@ -31,7 +31,9 @@ class ProjectVisibilityTests(APITestCase):
         AnnotationFactory(task=annotated, project=world.project_1, completed_by=world.unassigned)
 
         self.client.force_authenticate(world.member_a)
-        listed = self.client.get(reverse('projects:api:project-list'), {'search': world.project_2.title, 'page_size': 1})
+        listed = self.client.get(
+            reverse('projects:api:project-list'), {'search': world.project_2.title, 'page_size': 1}
+        )
         self.assertEqual(listed.status_code, 200)
         self.assertEqual(listed.json()['count'], 0)
         self.assertEqual(listed.json()['results'], [])

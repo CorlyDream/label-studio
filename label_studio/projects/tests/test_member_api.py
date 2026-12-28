@@ -182,7 +182,9 @@ class MemberApiTests(APITestCase):
         inactive.is_active = False
         inactive.save(update_fields=['is_active'])
         removed = UserFactory(active_organization=world.organization, first_name='Gone', last_name='Member')
-        OrganizationMember.objects.filter(user=removed, organization=world.organization).update(deleted_at=timezone.now())
+        OrganizationMember.objects.filter(user=removed, organization=world.organization).update(
+            deleted_at=timezone.now()
+        )
         user_count = UserFactory._meta.model.objects.count()
         member_count = OrganizationMember.objects.count()
 

@@ -11,22 +11,6 @@ mockModule("@humansignal/icons", () => {
   };
 });
 
-mockModule("@humansignal/ui", () => {
-  const React = require("react");
-  return {
-    ...requireActual("@humansignal/ui"),
-    Button: ({ children, onClick, "aria-label": ariaLabel, "data-testid": testId, ...props }) =>
-      React.createElement(
-        "button",
-        { type: "button", onClick, "aria-label": ariaLabel, "data-testid": testId, ...props },
-        children,
-      ),
-    Typography: React.forwardRef(({ children, ...props }, ref) =>
-      React.createElement("span", { ref, "data-testid": "typography", ...props }, children),
-    ),
-  };
-});
-
 const defaultProps = {
   text: "hello",
   onChange: mock(),

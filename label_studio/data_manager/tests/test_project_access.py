@@ -124,7 +124,9 @@ class DataManagerAccessTests(APITestCase):
         )
         self.assertNotIn(foreign.id, list(prepared.values_list('id', flat=True)))
 
-        before = list(View.objects.filter(project=world.project_1).order_by('id').values('id', 'data', 'order', 'is_locked'))
+        before = list(
+            View.objects.filter(project=world.project_1).order_by('id').values('id', 'data', 'order', 'is_locked')
+        )
         created = self.client.post(
             reverse('data_manager:api:view-list') + f'?project={world.project_1.id}',
             {'project': world.project_1.id, 'data': {'title': 'member-tab'}},
@@ -145,15 +147,15 @@ class DataManagerAccessTests(APITestCase):
             {'project': world.project_1.id, 'ids': [second.id, shared.id]},
             format='json',
         )
-        reset = self.client.delete(
-            reverse('data_manager:api:view-reset') + f'?project={world.project_1.id}'
-        )
+        reset = self.client.delete(reverse('data_manager:api:view-reset') + f'?project={world.project_1.id}')
         self.assertEqual(created.status_code, 403)
         self.assertEqual(updated.status_code, 403)
         self.assertEqual(locked.status_code, 403)
         self.assertEqual(ordered.status_code, 403)
         self.assertEqual(reset.status_code, 403)
-        after = list(View.objects.filter(project=world.project_1).order_by('id').values('id', 'data', 'order', 'is_locked'))
+        after = list(
+            View.objects.filter(project=world.project_1).order_by('id').values('id', 'data', 'order', 'is_locked')
+        )
         self.assertEqual(after, before)
         self.assertFalse(View.objects.filter(data__title='member-tab').exists())
 

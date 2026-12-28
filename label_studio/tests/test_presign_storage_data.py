@@ -78,6 +78,7 @@ class TestTaskResolveStorageUri:
         # Add a mock storage that will match the URI
         mock_storage = MagicMock()
         mock_storage.presign = True
+        # the authorized storage signs the URL itself; here it yields nothing
         mock_storage.generate_http_url.return_value = None
         mock_storage.presign_ttl = 3600
 
@@ -155,6 +156,9 @@ class TestTaskResolveStorageUri:
 
         mock_storage = MagicMock()
         mock_storage.presign = True
+        # the authorized storage signs the URL itself
+        mock_storage.generate_http_url.return_value = 'https://presigned-url.com/fileuri'
+        mock_storage.presign_ttl = 3600
 
         def mock_can_resolve(url):
             return url == valid_decoded_uri
@@ -200,6 +204,9 @@ class TestTaskResolveStorageUri:
 
         mock_storage = MagicMock()
         mock_storage.presign = True
+        # the authorized storage signs the URL itself
+        mock_storage.generate_http_url.return_value = 'https://presigned-url.com/fileuri'
+        mock_storage.presign_ttl = 3600
 
         def mock_can_resolve(url):
             return url == longest_uri
@@ -312,6 +319,7 @@ class TestProjectResolveStorageUri:
         # Add a mock storage that will match the URI
         mock_storage = MagicMock()
         mock_storage.presign = True
+        # the authorized storage signs the URL itself; here it yields nothing
         mock_storage.generate_http_url.return_value = None
         mock_storage.presign_ttl = 3600
 
@@ -385,6 +393,9 @@ class TestProjectResolveStorageUri:
 
         mock_storage = MagicMock()
         mock_storage.presign = True
+        # the authorized storage signs the URL itself
+        mock_storage.generate_http_url.return_value = 'https://presigned-url.com/fileuri'
+        mock_storage.presign_ttl = 3600
 
         def mock_can_resolve(url):
             return url == valid_decoded_uri
@@ -428,6 +439,9 @@ class TestProjectResolveStorageUri:
 
         mock_storage = MagicMock()
         mock_storage.presign = True
+        # the authorized storage signs the URL itself
+        mock_storage.generate_http_url.return_value = 'https://presigned-url.com/fileuri'
+        mock_storage.presign_ttl = 3600
 
         def mock_can_resolve(url):
             return url == longest_uri

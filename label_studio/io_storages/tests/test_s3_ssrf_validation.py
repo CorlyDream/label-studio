@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 from botocore.awsrequest import AWSHTTPConnectionPool
 from botocore.exceptions import HTTPClientError
-from core.utils.exceptions import SsrfBlockedUrlError
+from core.utils.exceptions import SsrfBlockedUrlError, StorageKeysRequiredError
 from django.test import override_settings
 from io_storages.s3.utils import get_client_and_resource
 from tests.utils import make_project
@@ -146,3 +146,57 @@ def test_s3_client_allows_local_endpoint_when_ssrf_protection_disabled(boto_env)
 
     for s3_client in (client, resource.meta.client):
         assert s3_client._endpoint.http_session._manager.pool_classes_by_scheme['http'] is AWSHTTPConnectionPool
+
+
+# Credential gate: on a cloud instance a storage never gets the app's own credentials (PLT-1802).
+
+
+@override_settings(CLOUD_INSTANCE=True)
+@pytest.mark.parametrize('ssrf_enabled', [True, False], ids=['ssrf-protection-on', 'ssrf-protection-off'])
+@pytest.mark.parametrize('s3_endpoint', [None, PUBLIC_S3_ENDPOINT], ids=['aws', 'custom-endpoint'])
+@pytest.mark.parametrize('env_key', [None, 'app-env-key'])
+def test_s3_client_refuses_blank_keys_on_cloud(boto_env, monkeypatch, env_key, s3_endpoint, ssrf_enabled):
+    # blank row keys would fall back to the AWS_* env or the instance role, which belong to the platform
+    if env_key:
+        monkeypatch.setenv('AWS_ACCESS_KEY_ID', env_key)
+        monkeypatch.setenv('AWS_SECRET_ACCESS_KEY', 'app-env-secret')
+    with override_settings(SSRF_PROTECTION_ENABLED=ssrf_enabled), pytest.raises(StorageKeysRequiredError):
+        get_client_and_resource(None, None, None, 'us-east-1', s3_endpoint)
+
+
+@override_settings(SSRF_PROTECTION_ENABLED=True, CLOUD_INSTANCE=True)
+def test_s3_client_allows_custom_endpoint_with_own_keys_on_cloud(boto_env):
+    client, _ = _make_s3_client_and_resource(PUBLIC_S3_ENDPOINT)
+    assert client.meta.endpoint_url == PUBLIC_S3_ENDPOINT
+
+
+@override_settings(SSRF_PROTECTION_ENABLED=True, CLOUD_INSTANCE=False)
+@pytest.mark.parametrize('s3_endpoint', [None, PUBLIC_S3_ENDPOINT], ids=['aws', 'custom-endpoint'])
+def test_s3_client_allows_blank_keys_on_self_hosted(boto_env, monkeypatch, s3_endpoint):
+    # self-hosted operators may keep the keys in env with blank storage fields
+    monkeypatch.setenv('AWS_ACCESS_KEY_ID', 'operator-env-key')
+    monkeypatch.setenv('AWS_SECRET_ACCESS_KEY', 'operator-env-secret')
+    client, _ = get_client_and_resource(None, None, None, 'us-east-1', s3_endpoint)
+    assert client._request_signer._credentials.access_key == 'operator-env-key'
+    if s3_endpoint:
+        assert client.meta.endpoint_url == s3_endpoint
+
+
+@pytest.mark.django_db
+@override_settings(SSRF_PROTECTION_ENABLED=True, CLOUD_INSTANCE=True)
+@pytest.mark.parametrize('url', ['/api/storages/s3/', '/api/storages/export/s3', '/api/storages/s3/validate'])
+def test_s3_storages_reject_custom_endpoint_without_keys_on_cloud(business_client, url):
+    project = make_project({}, business_client.user, use_ml_backend=False)
+    payload = {
+        'project': project.id,
+        'title': 'S3 storage',
+        'bucket': 'pytest-s3-images',
+        's3_endpoint': PUBLIC_S3_ENDPOINT,
+    }
+
+    with patch('io_storages.s3.models.S3StorageMixin.validate_connection') as mock_validate_connection:
+        response = business_client.post(url, data=json.dumps(payload), content_type='application/json')
+
+    assert response.status_code == 400, response.content
+    assert 'aws_access_key_id' in response.json()['validation_errors']
+    mock_validate_connection.assert_not_called()

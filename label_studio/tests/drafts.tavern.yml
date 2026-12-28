@@ -450,6 +450,8 @@ stages:
 
 - id: get_invite_url
   type: ref
+- id: logout_page
+  type: ref
 - id: logout
   type: ref
 
@@ -459,7 +461,7 @@ stages:
     url: "{django_live_url}{invite_url}"
     data:
       email: other_user@heartex.com
-      password: 12345678
+      password: StrongPassw0rd
     method: POST
   response:
     status_code: 302
@@ -472,6 +474,8 @@ stages:
       json:
         other_user_id: id
     status_code: 200
+- id: logout_page
+  type: ref
 - id: logout
   type: ref
 - id: login
@@ -482,6 +486,8 @@ stages:
     url: '{django_live_url}/api/projects/{project_pk}/members/{other_user_id}/'
   response:
     status_code: 200
+- id: logout_page
+  type: ref
 - id: logout
   type: ref
 - name: login other user
@@ -489,7 +495,7 @@ stages:
     url: "{django_live_url}/user/login"
     data:
       email: other_user@heartex.com
-      password: 12345678
+      password: StrongPassw0rd
     method: POST
   response:
     status_code: 302
@@ -521,6 +527,8 @@ stages:
     status_code: 200
     json:
       - id: !int '{draft_pk}'
+- id: logout_page
+  type: ref
 - id: logout
   type: ref
 - id: login

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import boto3
+import freezegun
 import mock
 import pytest
 import requests_mock
@@ -601,6 +602,7 @@ def business_client(client):
 
     if signin(client, email, password).status_code != 302:
         print(f'User {user} failed to login!')
+    user.refresh_from_db()
     return client
 
 
@@ -782,6 +784,11 @@ def mock_ml_backend_auto_update_disabled():
         )
         yield m
 
+
+# When freezing starts, freezegun reads every attribute of every loaded module while datetime is
+# already patched. On the SDK that triggers its lazy type imports, and pydantic (2.14+) cannot
+# build a schema for a field typed with FakeDatetime. The SDK does not need the frozen clock.
+freezegun.configure(extend_ignore_list=['label_studio_sdk'])
 
 freezer = None
 now = None

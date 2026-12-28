@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlparse
 
 from core.decorators import override_report_only_csp
 from core.feature_flags import flag_set
+from core.mixins import GetParentObjectMixin
 from core.permissions import ViewClassPermission, all_permissions
 from core.redis import start_job_async_or_sync
 from core.utils.common import retry_database_locked, timeit
@@ -27,6 +28,7 @@ from django.utils import timezone
 from django.utils.decorators import method_decorator
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from io_storages.utils import DOCUMENT_SANDBOX_CSP, is_sandboxed_document_type
 from label_studio_sdk.label_interface import LabelInterface
 from projects.action_permissions import ensure_project_manage, ensure_project_visible
 from projects.import_health import mark_import_job_finished
@@ -39,9 +41,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
-from tasks.functions import update_tasks_counters
+from tasks.functions import touch_tasks_updated_at, update_tasks_counters
 from tasks.models import Prediction, Task
 from tasks.serializers import sanitize_prediction_import_payload
+from users.functions import can_read_avatar
 from users.models import User
 from webhooks.models import WebhookAction
 from webhooks.utils import emit_webhooks_for_instance
@@ -64,12 +67,6 @@ logger = logging.getLogger(__name__)
 _ENQUEUE_FAIL_ERROR = 'Failed to enqueue background job. No tasks were committed from this job; safe to retry.'
 
 ProjectImportPermission = load_func(settings.PROJECT_IMPORT_PERMISSION)
-
-# Types a browser renders as a document (and would execute scripts from); mirrored
-# by the $uploaded_file_csp map in deploy/default.conf for the NGINX serving paths.
-SANDBOXED_UPLOAD_CONTENT_TYPES = frozenset(
-    ['text/html', 'application/xhtml+xml', 'image/svg+xml', 'text/xml', 'application/xml']
-)
 
 task_create_response_scheme = {
     201: OpenApiResponse(
@@ -266,17 +263,21 @@ task_create_response_scheme = {
     ),
 )
 # Import
-class ImportAPI(generics.CreateAPIView):
+class ImportAPI(GetParentObjectMixin, generics.CreateAPIView):
     permission_required = all_permissions.projects_change
     permission_classes = api_settings.DEFAULT_PERMISSION_CLASSES + [ProjectImportPermission]
     parser_classes = (JSONParser, MultiPartParser, FormParser)
     serializer_class = ImportApiSerializer
     queryset = Task.objects.all()
 
+    @property
+    def parent_queryset(self):
+        return Project.objects.for_user(self.request.user)
+
     def get_serializer_context(self):
         project_id = self.kwargs.get('pk')
         if project_id:
-            project = generics.get_object_or_404(Project.objects.for_user(self.request.user), pk=project_id)
+            project = self.parent_object
         else:
             project = None
         return {'project': project, 'user': self.request.user}
@@ -291,7 +292,7 @@ class ImportAPI(generics.CreateAPIView):
         serializer = self.get_serializer(data=tasks, many=True)
         serializer.is_valid(raise_exception=True)
         task_instances = serializer.save(project_id=self.kwargs['pk'])
-        project = generics.get_object_or_404(Project.objects.for_user(self.request.user), pk=self.kwargs['pk'])
+        project = self.parent_object
         self._dispatch_import_effect(
             lambda: emit_webhooks_for_instance(
                 self.request.user.active_organization, project, WebhookAction.TASKS_CREATED, task_instances
@@ -405,7 +406,7 @@ class ImportAPI(generics.CreateAPIView):
             project_import.could_be_tasks_list = could_be_tasks_list
             project_import.save(update_fields=['file_upload_ids', 'could_be_tasks_list'])
         elif 'application/x-www-form-urlencoded' in request.content_type:
-            logger.debug(f'Import from url: {request.data.get("url")}')
+            logger.debug(f'Import from url for project {project.pk}')
             # empty url
             url = request.data.get('url')
             if not url:
@@ -464,8 +465,7 @@ class ImportAPI(generics.CreateAPIView):
         return_task_ids = bool_from_request(request.query_params, 'return_task_ids', False)
         preannotated_from_fields = list_of_strings_from_request(request.query_params, 'preannotated_from_fields', None)
 
-        # check project permissions
-        project = generics.get_object_or_404(Project.objects.for_user(self.request.user), pk=self.kwargs['pk'])
+        project = self.parent_object
         ensure_project_manage(self.request.user, project)
 
         if settings.VERSION_EDITION != 'Community':
@@ -619,6 +619,9 @@ class ImportPredictionsAPI(generics.CreateAPIView):
             # Bulk create this batch with the configured batch size
             batch_created = Prediction.objects.bulk_create(batch_predictions, batch_size=settings.BATCH_SIZE)
             total_created += len(batch_created)
+            # bulk_create skips Prediction.save()->update_task(); bump per batch for incremental export
+            # (FIT-3092) so tasks of committed batches are covered even if a later batch fails validation.
+            touch_tasks_updated_at(p.task_id for p in batch_created)
 
             logger.debug(
                 f'Processed batch {batch_start}-{batch_end - 1}: created {len(batch_created)} predictions '
@@ -707,7 +710,10 @@ class ImportPredictionsAPI(generics.CreateAPIView):
             else:
                 logger.error(f'Prediction validation failed ({len(validation_errors)} errors):\n{validation_errors}')
 
+        affected_task_ids = {p.task_id for p in predictions if p.task_id}
         predictions_obj = Prediction.objects.bulk_create(predictions, batch_size=settings.BATCH_SIZE)
+        # bulk_create skips Prediction.save()→update_task(); bump for incremental export (FIT-3092).
+        touch_tasks_updated_at(affected_task_ids)
         start_job_async_or_sync(update_tasks_counters, Task.objects.filter(id__in=tasks_ids))
         return Response({'created': len(predictions_obj)}, status=status.HTTP_201_CREATED)
 
@@ -896,8 +902,7 @@ class ReImportAPI(ImportAPI):
         files_as_tasks_list = bool_from_request(request.data, 'files_as_tasks_list', True)
         file_upload_ids = self.request.data.get('file_upload_ids')
 
-        # check project permissions
-        project = generics.get_object_or_404(Project.objects.for_user(self.request.user), pk=self.kwargs['pk'])
+        project = self.parent_object
         ensure_project_manage(self.request.user, project)
 
         if not file_upload_ids:
@@ -976,7 +981,9 @@ class ReImportAPI(ImportAPI):
         },
     ),
 )
-class FileUploadListAPI(generics.mixins.ListModelMixin, generics.mixins.DestroyModelMixin, generics.GenericAPIView):
+class FileUploadListAPI(
+    GetParentObjectMixin, generics.mixins.ListModelMixin, generics.mixins.DestroyModelMixin, generics.GenericAPIView
+):
     parser_classes = (JSONParser, MultiPartParser, FormParser)
     serializer_class = FileUploadSerializer
     permission_required = ViewClassPermission(
@@ -985,8 +992,12 @@ class FileUploadListAPI(generics.mixins.ListModelMixin, generics.mixins.DestroyM
     )
     queryset = FileUpload.objects.all()
 
+    @property
+    def parent_queryset(self):
+        return Project.objects.for_user(self.request.user)
+
     def get_queryset(self):
-        project = generics.get_object_or_404(Project.objects.for_user(self.request.user), pk=self.kwargs.get('pk', 0))
+        project = self.parent_object
         ensure_project_manage(self.request.user, project)
         if project.is_draft or bool_from_request(self.request.query_params, 'all', False):
             # If project is in draft state, we return all uploaded files, ignoring queried ids
@@ -1002,7 +1013,7 @@ class FileUploadListAPI(generics.mixins.ListModelMixin, generics.mixins.DestroyM
         return self.list(request, *args, **kwargs)
 
     def delete(self, request, *args, **kwargs):
-        project = generics.get_object_or_404(Project.objects.for_user(self.request.user), pk=self.kwargs['pk'])
+        project = self.parent_object
         ensure_project_manage(request.user, project)
         ids = self.request.data.get('file_upload_ids')
         if ids is None:
@@ -1124,7 +1135,7 @@ class UploadedFileResponse(generics.RetrieveAPIView):
         filename = kwargs['filename']
         # XXX needed, on windows os.path.join generates '\' which breaks FileUpload
         file = settings.UPLOAD_DIR + ('/' if not settings.UPLOAD_DIR.endswith('/') else '') + filename
-        logger.debug(f'Fetch uploaded file by user {request.user} => {file}')
+        logger.debug(f'Fetch uploaded file by user {request.user.id} => {file}')
         file_upload = FileUpload.objects.filter(file=file).last()
         if file_upload is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
@@ -1186,7 +1197,7 @@ class DownloadStorageData(APIView):
 
         file_obj = None
         if filepath.startswith(settings.UPLOAD_DIR):
-            logger.debug(f'Fetch uploaded file by user {request.user} => {filepath}')
+            logger.debug(f'Fetch uploaded file by user {request.user.id} => {filepath}')
             file_upload = FileUpload.objects.filter(file=filepath).last()
 
             if file_upload is not None:
@@ -1202,7 +1213,7 @@ class DownloadStorageData(APIView):
                     file_obj = file_upload.file
         elif filepath.startswith(settings.AVATAR_PATH):
             user = User.objects.filter(avatar=filepath).first()
-            if user is not None and request.user.active_organization.has_user(user):
+            if user is not None and can_read_avatar(request.user, user):
                 file_obj = user.avatar
 
         if file_obj is None:
@@ -1251,10 +1262,10 @@ class DownloadStorageData(APIView):
             response['Content-Disposition'] = f'inline; filename="{filepath}"'
             response['filename'] = filepath
             # Served inline from the app origin, so an uploaded document would run its
-            # scripts with the viewer's session; sandbox only the types a browser
-            # renders as a document, to keep the PDF viewer working.
-            if content_type in SANDBOXED_UPLOAD_CONTENT_TYPES:
-                response['Content-Security-Policy'] = 'sandbox'
+            # scripts with the viewer's session. Same fail-closed rule as the storage
+            # resolve endpoints and the $uploaded_file_csp map in deploy/default.conf.
+            if is_sandboxed_document_type(content_type):
+                response['Content-Security-Policy'] = DOCUMENT_SANDBOX_CSP
             return response
 
     def build_streamer_delegation(self, file_obj, filepath):

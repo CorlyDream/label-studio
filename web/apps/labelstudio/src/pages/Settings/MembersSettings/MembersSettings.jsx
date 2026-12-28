@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, EmptyState, Pagination } from "@humansignal/ui";
-import { confirm } from "@humansignal/ui/lib/modal";
+import { Button, ConfirmDialog, EmptyState, Pagination } from "@humansignal/ui";
 import { IconUserAdd } from "@humansignal/icons";
 import { createTitleFromSegments, useUpdatePageTitle } from "@humansignal/core";
 import { useAPI } from "../../../providers/ApiProvider";
@@ -25,6 +24,7 @@ export const MembersSettings = () => {
   const [candidates, setCandidates] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [search, setSearch] = useState("");
+  const [revokeTarget, setRevokeTarget] = useState(null);
 
   useUpdatePageTitle(createTitleFromSegments([project?.title, "项目成员"]));
 
@@ -71,19 +71,15 @@ export const MembersSettings = () => {
   };
 
   const askRevoke = (member) => {
-    confirm({
-      title: "取消授权",
-      body: REVOKE_CONFIRM,
-      okText: "确认",
-      cancelText: "返回",
-      buttonLook: "negative",
-      onOk: async () => {
-        const result = await api.callApi("revokeProjectMember", {
-          params: { pk: projectId, user_id: member.id },
-        });
-        if (result) await loadMembers(page);
-      },
+    setRevokeTarget(member);
+  };
+
+  const confirmRevoke = async () => {
+    if (!revokeTarget) return;
+    const result = await api.callApi("revokeProjectMember", {
+      params: { pk: projectId, user_id: revokeTarget.id },
     });
+    if (result) await loadMembers(page);
   };
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -178,6 +174,17 @@ export const MembersSettings = () => {
         showPageSize={false}
         onPageChange={(nextPage) => setPage(nextPage)}
       />
+      <ConfirmDialog
+        open={revokeTarget !== null}
+        onOpenChange={(open) => !open && setRevokeTarget(null)}
+        title="取消授权"
+        okText="确认"
+        cancelText="返回"
+        buttonLook="negative"
+        onOk={confirmRevoke}
+      >
+        {REVOKE_CONFIRM}
+      </ConfirmDialog>
     </div>
   );
 };

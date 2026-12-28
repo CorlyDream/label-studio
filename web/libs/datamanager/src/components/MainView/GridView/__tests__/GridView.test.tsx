@@ -108,6 +108,8 @@ const renderWithBEM = (ui: React.ReactElement) => {
 
 describe("GridView", () => {
   beforeEach(() => {
+    // Grid fixtures use plain rows. The image renderer only needs the preview setting.
+    spyOn(mst, "getRoot").mockReturnValue({ showPreviews: false });
     mock.clearAllMocks();
     spyOn(mst, "getRoot").mockReturnValue({ SDK: { type: "dm" }, gridShowAnnotations: false, apiCall: mock() });
 

@@ -156,6 +156,12 @@
         "decorators": ""
     },
     {
+        "url": "/api/projects/<int:pk>/label-stream-counts/",
+        "module": "projects.api.LabelStreamCountsAPI",
+        "name": "projects:api:label-stream-counts",
+        "decorators": ""
+    },
+    {
         "url": "/api/projects/validate/",
         "module": "projects.api.LabelConfigValidateAPI",
         "name": "projects:api:label-config-validate",
@@ -396,6 +402,12 @@
         "decorators": ""
     },
     {
+        "url": "/api/projects/<int:pk>/tasks/data-column/",
+        "module": "data_manager.api.ProjectTaskDataColumnAPI",
+        "name": "data_manager:project-tasks-data-column",
+        "decorators": ""
+    },
+    {
         "url": "/projects/<int:pk>/",
         "module": "data_manager.views.task_page",
         "name": "data_manager:project-data",
@@ -534,6 +546,12 @@
         "decorators": ""
     },
     {
+        "url": "/user/reauthenticate/",
+        "module": "users.views.user_reauthenticate",
+        "name": "user-reauthenticate",
+        "decorators": ""
+    },
+    {
         "url": "/user/account/<sub_path>",
         "module": "users.views.user_account",
         "name": "user-account-anything",
@@ -555,6 +573,12 @@
         "url": "/api/current-user/token",
         "module": "users.api.UserGetTokenAPI",
         "name": "current-user-token",
+        "decorators": ""
+    },
+    {
+        "url": "/api/current-user/step-up",
+        "module": "users.api.UserStepUpAPI",
+        "name": "current-user-step-up",
         "decorators": ""
     },
     {
@@ -2097,18 +2121,6 @@
         "url": "/__lsa/",
         "module": "core.views.collect_metrics",
         "name": "collect_metrics",
-        "decorators": ""
-    },
-    {
-        "url": "/api-auth/login/",
-        "module": "django.contrib.auth.views.LoginView",
-        "name": "rest_framework:login",
-        "decorators": ""
-    },
-    {
-        "url": "/api-auth/logout/",
-        "module": "django.contrib.auth.views.LogoutView",
-        "name": "rest_framework:logout",
         "decorators": ""
     },
     {

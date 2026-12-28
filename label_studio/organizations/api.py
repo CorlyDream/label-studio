@@ -511,7 +511,7 @@ class OrganizationResetTokenAPI(APIView):
         org = request.user.active_organization
         ensure_org_owner(request.user, org)
         org.reset_token()
-        logger.debug(f'New token for organization {org.pk} is {org.token}')
+        logger.debug(f'New token for organization {org.pk}')
         invite_url = '{}?token={}'.format(reverse('user-signup'), org.token)
         serializer = OrganizationInviteSerializer(
             {

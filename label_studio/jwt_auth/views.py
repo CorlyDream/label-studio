@@ -24,6 +24,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import TokenBackendError, TokenError
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.views import TokenRefreshView, TokenViewBase
+from users.step_up import require_step_up
 
 logger = logging.getLogger(__name__)
 
@@ -77,11 +78,53 @@ class JWTSettingsAPI(CreateAPIView):
         return Response(self.get_serializer(jwt_settings).data)
 
     def post(self, request, *args, **kwargs):
+        require_step_up(request)
         jwt_settings = self.get_object()
         serializer = self.get_serializer(data=request.data, instance=jwt_settings)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)
+
+
+def _bind_refresh_token_user(request):
+    """Bind the refresh token's user to the request host before a new access token is issued.
+
+    Missing or invalid refresh strings are left for TokenRefreshSerializer. A host
+    rejection is returned as-is (401, including the portal grace deadline and
+    organization_url) so the view cannot mint a new access token.
+    """
+    from django.contrib.auth import get_user_model
+    from rest_framework_simplejwt.exceptions import TokenError
+    from rest_framework_simplejwt.settings import api_settings
+    from rest_framework_simplejwt.tokens import RefreshToken
+
+    raw = request.data.get('refresh') if hasattr(request, 'data') else None
+    if not raw:
+        return
+
+    try:
+        token = RefreshToken(raw)
+    except TokenError:
+        return
+
+    user_id = token.payload.get(api_settings.USER_ID_CLAIM)
+    if not user_id:
+        return
+
+    user_model = get_user_model()
+    try:
+        user = user_model.objects.get(**{api_settings.USER_ID_FIELD: user_id})
+    except user_model.DoesNotExist:
+        return
+
+    try:
+        from lse_organizations.domains.binding import bind_identity_to_host
+    except ImportError:
+        return
+
+    # The DRF Request only proxies reads to the HttpRequest it wraps. Portal-grace state is set
+    # on whatever is passed in and read back from the HttpRequest by apply_portal_grace_headers.
+    return bind_identity_to_host(getattr(request, '_request', request), user, 'jwt')
 
 
 class DecoratedTokenRefreshView(TokenRefreshView):
@@ -110,6 +153,11 @@ class DecoratedTokenRefreshView(TokenRefreshView):
         },
     )
     def post(self, request, *args, **kwargs):
+        # FIT-2969: this view is unauthenticated, so JWTAuthenticationMiddleware never
+        # binds the refresh token's user. Do it before TokenRefreshView issues a token.
+        rejection = _bind_refresh_token_user(request)
+        if rejection is not None:
+            return rejection
         return super().post(request, *args, **kwargs)
 
 
@@ -191,6 +239,10 @@ class LSAPITokenView(generics.ListCreateAPIView):
             return LSAPITokenCreateSerializer
         return LSAPITokenListSerializer
 
+    def create(self, request, *args, **kwargs):
+        require_step_up(request)
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         # Check for existing valid tokens
         existing_tokens = self.get_queryset()
@@ -202,14 +254,9 @@ class LSAPITokenView(generics.ListCreateAPIView):
 
 
 class LSTokenBlacklistView(TokenViewBase):
-    """Blacklist a refresh token presented in the request body.
-
-    Responsibility: declare ``users.token.any`` so this view is mapped.
-
-    Boundary: ``permission_classes`` stay empty. The token in the body is the
-    credential. Does not call ``user.has_perm``.
-    """
-
+    # TokenViewBase disables auth; set it explicitly so only the token owner can revoke it
+    authentication_classes = [JWTAuthentication, TokenAuthenticationPhaseout, SessionAuthentication]
+    permission_classes = api_settings.DEFAULT_PERMISSION_CLASSES
     permission_required = all_permissions.users_token_any
     _serializer_class = 'jwt_auth.serializers.LSAPITokenBlacklistSerializer'
 

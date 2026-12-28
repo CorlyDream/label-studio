@@ -11,10 +11,13 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@humansignal/shad/components/ui/popover";
 import clsx from "clsx";
 import React, {
+  cloneElement,
   type ForwardedRef,
   forwardRef,
+  type KeyboardEvent,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -22,15 +25,22 @@ import React, {
 } from "react";
 import { VariableSizeList } from "react-window";
 import InfiniteLoader from "react-window-infinite-loader";
+import { controlIconWeight } from "../../ds-manifest/control-sizes";
 import { cn, cnm } from "../../utils/utils";
 import { Badge } from "../badge/badge";
 import { Button } from "../button/button";
 import { Checkbox } from "../checkbox/checkbox";
-import { Label } from "../label/label";
+import { Field } from "../field/field";
 import { Typography } from "../typography/typography";
 import { Tooltip } from "../Tooltip/Tooltip";
 import styles from "./select.module.css";
 import type { OptionProps, SelectOption, SelectProps } from "./types.ts";
+
+/**
+ * Gives a `listHeader` row the option rows' inset, so its columns line up with the options' text and cells
+ * without a pixel value.
+ */
+export const SELECT_LIST_ROW_CLASS: string = styles.listRow;
 
 const VARIABLE_LIST_ITEM_HEIGHT = 40;
 const VARIABLE_LIST_MAX_HEIGHT = 300;
@@ -175,7 +185,7 @@ const SelectedItemsGroup = ({
             onClick={handleSelectAllClick}
             disabled={disabled}
             aria-label={selectAllLabel}
-            look="string"
+            look="ghost"
             size="smaller"
           >
             Select All
@@ -248,7 +258,7 @@ const SelectedItemsGroup = ({
  * tools.
  */
 
-export const Select = forwardRef(
+const SelectBase = forwardRef(
   <T, A extends SelectOption<T>[]>(
     {
       label,
@@ -258,7 +268,6 @@ export const Select = forwardRef(
       validate,
       required,
       skip,
-      labelProps,
       defaultValue,
       searchable,
       creatable = false,
@@ -267,7 +276,7 @@ export const Select = forwardRef(
       defaultSearchValue = "",
       value: externalValue,
       disabled = false,
-      readOnly = false,
+      readOnly: readOnlyProp = false,
       multiple = false,
       optionCheckbox = true,
       isInline = false,
@@ -275,7 +284,9 @@ export const Select = forwardRef(
       triggerProps,
       triggerClassName,
       contentClassName,
+      contentProps,
       size,
+      look = "outlined",
       searchFilter,
       onSearch,
       selectedValueRenderer,
@@ -292,6 +303,12 @@ export const Select = forwardRef(
       onOpen,
       footer,
       listHeader,
+      trigger: customTrigger,
+      listMeta,
+      listMaxHeight,
+      emptyLabel,
+      onListScroll,
+      searchTestId = "select-search-field",
       searchClassName,
       alwaysShowSelectedGroup = false,
       optionRenderer,
@@ -300,12 +317,20 @@ export const Select = forwardRef(
       showGroupActions = false,
       open: controlledOpen,
       align = "start",
+      invalid,
+      error,
+      onBlur,
       ...props
     }: SelectProps<T, A>,
     _ref: ForwardedRef<HTMLSelectElement>,
   ) => {
     const ref = _ref ?? useRef<HTMLSelectElement>();
     const triggerRef = useRef<HTMLDivElement>(null);
+    // The label points at the trigger button. A Field around the Select passes the id and the described-by
+    // as plain props, so they land on the trigger too.
+    const ownTriggerId = useId();
+    const givenTriggerId = triggerProps?.id ?? props.id;
+    const triggerId = givenTriggerId ?? ownTriggerId;
     const [query, setQuery] = useState<string>(defaultSearchValue);
     const valueRef = useRef<any>();
     let initialValue = defaultValue?.value ?? defaultValue ?? externalValue?.value ?? externalValue;
@@ -402,6 +427,36 @@ export const Select = forwardRef(
       return () => document.removeEventListener("scroll", handleScroll, { capture: true });
     }, [isOpen, onClose]);
 
+    const readOnly = !!readOnlyProp;
+    /** The options are values to read, not choices. */
+    const displayOnly = readOnlyProp === "display";
+    const displayListRef = useCallback(
+      (node: HTMLDivElement | null) => {
+        // The command list pins its own tabindex, so the stop is set on the element.
+        if (node && displayOnly) node.tabIndex = 0;
+      },
+      [displayOnly],
+    );
+    // Display rows are not command items: the keys that would move between items scroll the list instead.
+    const onDisplayKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+      const list = event.currentTarget.querySelector<HTMLElement>('[data-slot="command-list"]');
+      if (!list) return;
+      const page = Math.max(list.clientHeight - VARIABLE_LIST_ITEM_HEIGHT, VARIABLE_LIST_ITEM_HEIGHT);
+      const steps: Record<string, number> = {
+        ArrowDown: VARIABLE_LIST_ITEM_HEIGHT,
+        ArrowUp: -VARIABLE_LIST_ITEM_HEIGHT,
+        PageDown: page,
+        PageUp: -page,
+      };
+      if (event.key in steps) {
+        list.scrollTop += steps[event.key];
+      } else if (event.key === "Home" || event.key === "End") {
+        list.scrollTop = event.key === "Home" ? 0 : list.scrollHeight;
+      } else {
+        return;
+      }
+      event.preventDefault();
+    }, []);
     const interactionDisabled = disabled || readOnly;
 
     const _onChange = useCallback(
@@ -621,7 +676,8 @@ export const Select = forwardRef(
             optionIndex: index,
           })}
           isOptionSelected={isOptionSelected}
-          disabled={readOnly || option?.disabled}
+          disabled={!displayOnly && (readOnly || option?.disabled)}
+          displayOnly={displayOnly}
           style={option?.style}
           multiple={multiple}
           optionCheckbox={optionCheckbox}
@@ -660,7 +716,8 @@ export const Select = forwardRef(
                   optionIndex: idx,
                 })}
                 isOptionSelected={isOptionSelected}
-                disabled={readOnly || (typeof item === "object" && item?.disabled)}
+                disabled={!displayOnly && (readOnly || (typeof item === "object" && item?.disabled))}
+                displayOnly={displayOnly}
                 style={typeof item === "object" ? item?.style : undefined}
                 multiple={multiple}
                 optionCheckbox={optionCheckbox}
@@ -717,7 +774,8 @@ export const Select = forwardRef(
                   label={label}
                   isIndeterminate={!isOptionSelected && isIndeterminate}
                   isOptionSelected={isOptionSelected}
-                  disabled={readOnly}
+                  disabled={!displayOnly && readOnly}
+                  displayOnly={displayOnly}
                   onSelect={() => {
                     children.forEach((child: SelectOption<T>) => {
                       const childVal = child?.value ?? child;
@@ -744,7 +802,8 @@ export const Select = forwardRef(
                         optionIndex: i,
                       })}
                       isOptionSelected={isChildOptionSelected}
-                      disabled={readOnly || item?.disabled}
+                      disabled={!displayOnly && (readOnly || item?.disabled)}
+                      displayOnly={displayOnly}
                       style={item?.style}
                       multiple={multiple}
                       optionCheckbox={optionCheckbox}
@@ -771,9 +830,42 @@ export const Select = forwardRef(
       showGroupActions,
       props?.onChange,
       readOnly,
+      displayOnly,
     ]);
 
-    const combobox = (
+    const ghost = look === "ghost";
+    const triggerSizeClasses = {
+      [styles.sizeSmaller]: size === "smaller",
+      [styles.sizeSmall]: size === "small",
+    };
+    const triggerTestId =
+      props?.dataTestid ??
+      props?.testId ??
+      `select-trigger${props?.name ? `-${props?.name?.replace?.(/\s/g, "-")}` : ""}${value ? `-${value}` : ""}`;
+    const displayContent = (
+      <span
+        className={cnm(
+          "flex flex-1 text-left gap-2 max-w-full overflow-hidden",
+          selectedOptions?.length && styles.value,
+        )}
+        data-testid="select-display-value"
+      >
+        {renderSelected ? renderSelected?.(selectedOptions, props?.placeholder) : displayValue}
+      </span>
+    );
+
+    const combobox = ghost ? (
+      <div
+        className={cnm(styles.selectTrigger, styles.ghost, triggerSizeClasses, triggerClassName)}
+        data-testid={triggerTestId}
+        data-value={value ?? ""}
+        data-look="ghost"
+      >
+        {displayContent}
+        {/* Holds the caret's room, so a trailing badge sits where it sits in an outlined Select. */}
+        <span aria-hidden="true" className={cnm(styles.selectCaret, styles.ghostCaret, "shrink-0")} />
+      </div>
+    ) : (
       <Popover
         open={isOpen}
         onOpenChange={(_isOpen) => {
@@ -782,53 +874,70 @@ export const Select = forwardRef(
         }}
       >
         <PopoverTrigger asChild={true} disabled={disabled}>
-          <button
-            variant="outline"
-            aria-expanded={isOpen}
-            className={cnm(
-              styles.selectTrigger,
-              {
-                [styles.isInline]: isInline,
-                [styles.isOpen]: isOpen,
-                [styles.isDisabled]: disabled,
-                [styles.sizeSmaller]: size === "smaller",
-                [styles.sizeSmall]: size === "small",
-              },
-              // Last so documented triggerClassName overrides (e.g. FilterShell value half).
-              triggerClassName,
-            )}
-            type="button"
-            data-testid={
-              props?.dataTestid ??
-              props?.testId ??
-              `select-trigger${props?.name ? `-${props?.name?.replace?.(/\s/g, "-")}` : ""}${value ? `-${value}` : ""}`
-            }
-            ref={triggerRef}
-            data-name={props?.name}
-            data-value={value ?? ""}
-            aria-readonly={readOnly || undefined}
-            {...triggerProps}
-          >
-            <span className="flex flex-1 text-left gap-2 max-w-full overflow-hidden" data-testid="select-display-value">
-              {renderSelected ? renderSelected?.(selectedOptions, props?.placeholder) : displayValue}
-            </span>
-            <CaretDownIcon
-              weight="bold"
+          {customTrigger ? (
+            cloneElement(customTrigger, { ref: triggerRef } as any)
+          ) : (
+            <button
+              variant="outline"
+              aria-expanded={isOpen}
               className={cnm(
-                styles.selectCaret,
-                "shrink-0 text-neutral-content-subtler pointer-events-none transition-transform ease-out duration-150",
-                isOpen && "rotate-180",
+                styles.selectTrigger,
+                {
+                  [styles.isInline]: isInline,
+                  [styles.isOpen]: isOpen,
+                  [styles.isDisabled]: disabled,
+                  [styles.isInvalid]: invalid || error,
+                },
+                triggerSizeClasses,
+                // Last so documented triggerClassName overrides (e.g. FilterShell value half).
+                triggerClassName,
               )}
-            />
-          </button>
+              type="button"
+              data-testid={triggerTestId}
+              ref={triggerRef}
+              data-name={props?.name}
+              data-value={value ?? ""}
+              aria-readonly={readOnly || undefined}
+              aria-invalid={invalid || error || undefined}
+              onBlur={onBlur}
+              {...triggerProps}
+              id={label ? triggerId : givenTriggerId}
+              aria-describedby={
+                triggerProps?.["aria-describedby"] ??
+                props["aria-describedby"] ??
+                (label && description ? `${triggerId}-description` : undefined)
+              }
+            >
+              {displayContent}
+              <CaretDownIcon
+                weight={controlIconWeight(size)}
+                className={cnm(
+                  styles.selectCaret,
+                  "shrink-0 text-neutral-content-subtler pointer-events-none transition-transform ease-out duration-150",
+                  isOpen && "rotate-180",
+                )}
+              />
+            </button>
+          )}
         </PopoverTrigger>
-        <PopoverContent align={align} data-testid="select-popup" className={cnm("min-w-full", contentClassName)}>
+        <PopoverContent
+          {...contentProps}
+          align={align}
+          data-testid="select-popup"
+          className={cnm(
+            "min-w-full rounded-small",
+            styles.content,
+            styles.optionInset,
+            multiple && !displayOnly && styles.multipleInset,
+            contentClassName,
+          )}
+        >
           {isLoading ? (
             <span className={styles.selectLoading} tabIndex={-1}>
               Loading...
             </span>
           ) : (
-            <Command shouldFilter={false}>
+            <Command shouldFilter={false} onKeyDown={displayOnly ? onDisplayKeyDown : undefined}>
               {/* Pinned above the search input and the selected-items panel, matching FilterShell operator toggles. */}
               {props.header ? props.header : null}
               {searchable && (
@@ -836,40 +945,70 @@ export const Select = forwardRef(
                   placeholder={searchPlaceholder ?? "Search"}
                   value={query}
                   onChangeCapture={onSearchInputHandler}
-                  data-testid="select-search-field"
+                  data-testid={searchTestId}
+                  aria-label={searchPlaceholder ?? "Search"}
                   wrapperClassName={searchClassName}
                   autoFocus
                 />
               )}
               {listHeader ?? null}
               <CommandList
-                label="Select an option"
+                label={displayOnly ? "Options" : "Select an option"}
                 className={cnm({
                   "shadow-inner shadow-neutral-surface-inset border-t border-neutral-border shadow-": searchable,
                   // The virtual list sizes itself to virtualListMaxVisible rows.
                   "max-h-none": isVirtualList,
                 })}
+                style={!isVirtualList && listMaxHeight !== undefined ? { maxHeight: listMaxHeight } : undefined}
+                // Scroll does not bubble: capture also hears the virtual list scrolling inside.
+                onScrollCapture={onListScroll}
+                // Display rows take no focus, so the list itself is the stop that scrolls with the keyboard.
+                ref={displayListRef}
               >
-                {/* Selected Items Group - Only for multiple + searchable + virtual lists */}
-                {multiple && searchable && isVirtualList && (selectedOptions.length > 0 || alwaysShowSelectedGroup) && (
-                  <SelectedItemsGroup
-                    expanded={selectedGroupExpanded}
-                    onToggleExpand={() => setSelectedGroupExpanded(!selectedGroupExpanded)}
-                    selectedOptions={selectedOptions}
-                    onDeselectItem={(value) => _onChange(value, true)}
-                    onDeselectAll={() => {
-                      selectedOptions.forEach((opt) => {
-                        const val = opt?.value ?? opt;
-                        _onChange(val, true);
-                      });
-                    }}
-                    disabled={interactionDisabled}
-                    onSelectAllClick={onSelectAllClick}
-                    selectAllLabel={selectAllLabel}
-                  />
+                {/* In the scrolling list, so the line under the search field stays above it. */}
+                {listMeta != null && (
+                  <div
+                    className="px-5 pt-tight pb-tighter text-end text-body-smaller text-neutral-content-subtler"
+                    aria-live="polite"
+                    data-testid="select-list-meta"
+                  >
+                    {listMeta}
+                  </div>
                 )}
+                {/* Selected Items Group - Only for multiple + searchable + virtual lists */}
+                {multiple &&
+                  searchable &&
+                  isVirtualList &&
+                  !displayOnly &&
+                  (selectedOptions.length > 0 || alwaysShowSelectedGroup) && (
+                    <SelectedItemsGroup
+                      expanded={selectedGroupExpanded}
+                      onToggleExpand={() => setSelectedGroupExpanded(!selectedGroupExpanded)}
+                      selectedOptions={selectedOptions}
+                      onDeselectItem={(value) => _onChange(value, true)}
+                      onDeselectAll={() => {
+                        selectedOptions.forEach((opt) => {
+                          const val = opt?.value ?? opt;
+                          _onChange(val, true);
+                        });
+                      }}
+                      disabled={interactionDisabled}
+                      onSelectAllClick={onSelectAllClick}
+                      selectAllLabel={selectAllLabel}
+                    />
+                  )}
 
-                <CommandEmpty>{searchable ? "No results found." : ""}</CommandEmpty>
+                {displayOnly ? (
+                  // Display rows are not command items, so the list cannot count them: say it is empty here.
+                  _options.length === 0 &&
+                  (emptyLabel != null || searchable) && (
+                    <div data-slot="command-empty" className="py-6 text-center text-sm">
+                      {emptyLabel ?? "No results found."}
+                    </div>
+                  )
+                ) : (
+                  <CommandEmpty>{emptyLabel ?? (searchable ? "No results found." : "")}</CommandEmpty>
+                )}
 
                 <CommandGroup>
                   {isVirtualList ? (
@@ -895,7 +1034,9 @@ export const Select = forwardRef(
                         const maxListHeight =
                           virtualListMaxVisible != null
                             ? virtualListMaxVisible * VARIABLE_LIST_ITEM_HEIGHT
-                            : VARIABLE_LIST_MAX_HEIGHT;
+                            : typeof listMaxHeight === "number"
+                              ? listMaxHeight
+                              : VARIABLE_LIST_MAX_HEIGHT;
 
                         const getItemHeight = (index: number) =>
                           (_options[index] as any)?.height ?? VARIABLE_LIST_ITEM_HEIGHT;
@@ -919,7 +1060,7 @@ export const Select = forwardRef(
                             itemCount={listItems.length}
                             height={listHeight}
                             width={listWidth}
-                            style={{ maxWidth: "100%" }}
+                            style={{ minWidth: "100%", maxWidth: "100%" }}
                             onItemsRendered={onItemsRendered}
                             ref={infiniteLoaderRef}
                             overscanCount={isLazyVirtualList ? 4 : 0}
@@ -944,7 +1085,18 @@ export const Select = forwardRef(
                 </CommandGroup>
               </CommandList>
               {/* Outside CommandList so it stays pinned while the options scroll. */}
-              {footer && <div className="p-tight border-t border-neutral-border flex">{footer}</div>}
+              {footer && (
+                <div
+                  className="p-tight border-t border-neutral-border flex"
+                  // A dialog opened from the footer is portaled, but its key events still bubble here through
+                  // React: keep them from the option list, which would take Enter as picking an option.
+                  onKeyDown={(e) => {
+                    if (!e.currentTarget.contains(e.target as Node)) e.stopPropagation();
+                  }}
+                >
+                  {footer}
+                </div>
+              )}
             </Command>
           )}
         </PopoverContent>
@@ -953,7 +1105,11 @@ export const Select = forwardRef(
             ref={widthSizerRef}
             data-testid="virtual-list-width-sizer"
             aria-hidden
-            className="pointer-events-none invisible absolute h-0 w-max overflow-hidden whitespace-nowrap"
+            className={cn(
+              "pointer-events-none invisible absolute h-0 w-max overflow-hidden whitespace-nowrap",
+              styles.optionInset,
+              multiple && styles.multipleInset,
+            )}
           >
             {sampleOptions.map((option, index) => {
               const optionValue = option?.value ?? option;
@@ -961,8 +1117,8 @@ export const Select = forwardRef(
               const labelContent =
                 optionRenderer && option ? optionRenderer({ option, index }) : (label ?? optionValue);
               return (
-                <div key={`${optionValue}_${index}`} className="p-1">
-                  <div className={cn("flex w-max items-center gap-2 py-1", multiple ? "pl-2 pr-4" : "px-4")}>
+                <div key={`${optionValue}_${index}`} className={styles.option}>
+                  <div className={cn("flex w-max items-center gap-2 py-1", styles.optionRow)}>
                     {multiple && <Checkbox tabIndex={-1} readOnly aria-hidden />}
                     <div className="flex w-max items-center gap-2">
                       <span className="whitespace-nowrap">{labelContent}</span>
@@ -995,9 +1151,9 @@ export const Select = forwardRef(
 
     if (label) {
       return (
-        <Label required={required} description={description} text={label} {...labelProps}>
+        <Field id={triggerId} label={label} description={description} required={required} wired>
           {combobox}
-        </Label>
+        </Field>
       );
     }
     return combobox;
@@ -1005,6 +1161,83 @@ export const Select = forwardRef(
 ) as (<T, A extends SelectOption<T>[]>(props: SelectProps<T, A>) => React.ReactElement | null) & {
   displayName?: string;
 };
+
+const toValueList = (value: unknown): unknown[] => {
+  if (!isDefined(value)) return [];
+  const list = Array.isArray(value) ? value : [value];
+  return list.map((item: any) => item?.value ?? item);
+};
+
+const sameValues = (left: unknown[], right: unknown[]) =>
+  left.length === right.length && left.every((item) => right.includes(item));
+
+/**
+ * Multiple select whose picks stay pending until Apply. It drives SelectBase only through its public props
+ * (open, value, onChange, footer), so SelectBase itself is unchanged.
+ */
+const SelectWithApply = forwardRef((props: SelectProps<unknown, any[]>, ref: ForwardedRef<HTMLSelectElement>) => {
+  const { value, defaultValue, onChange, onOpen, onClose, footer, dataTestid, ...rest } = props;
+  const isControlled = value !== undefined;
+  const [uncontrolledValue, setUncontrolledValue] = useState<unknown[]>(() => toValueList(defaultValue));
+  const committed = useMemo(
+    () => (isControlled ? toValueList(value) : uncontrolledValue),
+    [isControlled, value, uncontrolledValue],
+  );
+  const [isOpen, setIsOpen] = useState(false);
+  const [pending, setPending] = useState<unknown[]>(committed);
+  const hasChanges = !sameValues(pending, committed);
+
+  const apply = () => {
+    if (!isControlled) setUncontrolledValue(pending);
+    onChange?.(pending);
+    setIsOpen(false);
+    onClose?.();
+  };
+
+  return (
+    <SelectBase
+      {...rest}
+      ref={ref}
+      multiple
+      dataTestid={dataTestid}
+      value={isOpen ? pending : committed}
+      open={isOpen}
+      onOpen={() => {
+        setPending(committed);
+        setIsOpen(true);
+        onOpen?.();
+      }}
+      onClose={() => {
+        setPending(committed);
+        setIsOpen(false);
+        onClose?.();
+      }}
+      onChange={(next: unknown) => setPending(toValueList(next))}
+      footer={
+        <>
+          {footer}
+          <Button
+            type="button"
+            variant="primary"
+            look="filled"
+            size="small"
+            className={footer ? undefined : "flex-1"}
+            disabled={!hasChanges}
+            data-testid={dataTestid ? `${dataTestid}-apply` : "select-apply"}
+            onClick={apply}
+          >
+            Apply
+          </Button>
+        </>
+      }
+    />
+  );
+});
+
+export const Select = forwardRef(
+  ({ requireApply, ...props }: SelectProps<unknown, any[]>, ref: ForwardedRef<HTMLSelectElement>) =>
+    requireApply && props.multiple ? <SelectWithApply {...props} ref={ref} /> : <SelectBase {...props} ref={ref} />,
+) as typeof SelectBase;
 
 type GroupActionsProps = {
   groupItems: any[];
@@ -1046,10 +1279,10 @@ const GroupActions = ({ groupItems, valueRef, setValue, onChange }: GroupActions
 
   return (
     <div className={styles.groupActions}>
-      <Button type="button" look="string" size="smaller" onClick={handleSelectAll}>
+      <Button type="button" look="ghost" size="smaller" onClick={handleSelectAll}>
         All
       </Button>
-      <Button type="button" look="string" size="smaller" onClick={handleSelectNone}>
+      <Button type="button" look="ghost" size="smaller" onClick={handleSelectNone}>
         None
       </Button>
     </div>
@@ -1072,6 +1305,7 @@ const Option = ({
   optionIndex = 0,
   leadingIcon,
   highlighted,
+  displayOnly,
 }: OptionProps) => {
   const keyDownHandler = useCallback(
     (e: any) => {
@@ -1102,6 +1336,31 @@ const Option = ({
   const labelContent = optionRenderer && option ? optionRenderer({ option, index: optionIndex }) : (label ?? value);
   const badge = option?.badge;
   const description = option?.description;
+  if (displayOnly) {
+    return (
+      <div
+        role="option"
+        tabIndex={-1}
+        {...(style ? { style } : {})}
+        data-value={value}
+        data-testid={`select-option-${value}`}
+        className={clsx(className, styles.option, "w-full rounded-4 text-neutral-content")}
+      >
+        <div className={clsx("flex w-full gap-2 py-1", styles.optionRow)}>
+          {leadingIcon}
+          <div data-testid="select-option-label" className="flex w-full min-w-0 items-center gap-2">
+            <span className={clsx("truncate", optionRenderer && "flex-1 min-w-0")}>{labelContent}</span>
+            {badge && <Badge size="small">{badge}</Badge>}
+            {description && (
+              <Tooltip title={description}>
+                <InfoIcon className="h-4 w-4 shrink-0 cursor-help text-neutral-content-subtler" />
+              </Tooltip>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <CommandItem
       value={value}
@@ -1116,12 +1375,12 @@ const Option = ({
       onKeyDown={keyDownHandler}
       className={clsx(
         className,
+        styles.option,
         [
           "w-full",
           "rounded-4",
           "text-neutral-content-subtle",
           "overflow-hidden",
-          "p-1",
           "outline-none",
           "group",
           "duration-150 ease-out",
@@ -1139,7 +1398,7 @@ const Option = ({
             "flex",
             "gap-2",
             "w-full",
-            multiple ? "pl-2 pr-4" : "px-4",
+            styles.optionRow,
             "py-1",
             "hover:bg-primary-emphasis-subtle",
             "hover:cursor-pointer",

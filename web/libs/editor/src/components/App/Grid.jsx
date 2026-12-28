@@ -4,8 +4,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Spin } from "antd";
-import { Button } from "@humansignal/ui";
+import { Button, Spinner } from "@humansignal/ui";
 import { LeftCircleOutlined, RightCircleOutlined } from "@ant-design/icons";
 import { FixedSizeList as List } from "react-window";
 import AutoSizer from "react-virtualized-auto-sizer";
@@ -47,11 +46,8 @@ export const VirtualizedAnnotationPanel = observer(
             style={{ height: 44 }}
           />
           {!wasHydrated && (isStub || isHydrating) ? (
-            <div className="min-h-0 flex-1 flex flex-col items-center justify-center bg-[var(--color-neutral-surface)]">
-              <Spin size="large" />
-              <span className="mt-300 text-neutral-content-subtler">
-                {isHydrating ? "Loading annotation..." : "Waiting to load..."}
-              </span>
+            <div className="min-h-0 flex-1 flex flex-col bg-[var(--color-neutral-surface)]">
+              <Spinner fill label={isHydrating ? "Loading annotation" : "Waiting to load"} />
             </div>
           ) : (
             <Annotation root={root} annotation={annotation} />
@@ -365,7 +361,7 @@ const VirtualizedGrid = observer(({ store, annotations, root, includePredictions
         <>
           <Button
             size="small"
-            look="string"
+            look="ghost"
             onClick={scrollLeft}
             className={styles.left}
             aria-label="Move left"
@@ -375,7 +371,7 @@ const VirtualizedGrid = observer(({ store, annotations, root, includePredictions
           </Button>
           <Button
             size="small"
-            look="string"
+            look="ghost"
             onClick={scrollRight}
             className={styles.right}
             aria-label="Move right"

@@ -1,11 +1,11 @@
 import {
+  AnnotationPredictionIcon,
   IconBoundingBox,
   IconClockTimeFourOutline,
   IconCursor,
   IconList,
   IconOutlinerEyeClosed,
   IconOutlinerEyeOpened,
-  IconPredictions,
   IconSortDown,
   IconSortUp,
   IconTimelineRegion,
@@ -121,11 +121,11 @@ export const ViewControls: FC<ViewControlsProps> = observer(
           return {
             label: (
               <>
-                <IconPredictions /> Order by Score
+                <AnnotationPredictionIcon className="text-accent-fig-base" /> Order by Score
               </>
             ),
             selectedLabel: "By Score",
-            icon: <IconPredictions width={16} height={16} />,
+            icon: <AnnotationPredictionIcon size={16} className="text-accent-fig-base" />,
           };
         case "mediaStartTime":
           return {
@@ -238,7 +238,7 @@ const Grouping = <T extends string>({
         variant="neutral"
         size="smaller"
         data-testid={`grouping-${value}`}
-        look="string"
+        look="ghost"
         leading={readableValue.icon}
         trailing={extraIcon}
       >
@@ -309,7 +309,7 @@ const ToggleRegionsVisibilityButton = observer<FC<ToggleRegionsVisibilityButton>
     <Button
       variant="neutral"
       size="smaller"
-      look="string"
+      look="ghost"
       disabled={isDisabled}
       onClick={toggleRegionsVisibility}
       aria-label={isAllHidden ? "Show all regions" : "Hide all regions"}

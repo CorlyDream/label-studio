@@ -23,6 +23,7 @@ _api_urlpatterns = [
     path('<int:pk>/next/', api.ProjectNextTaskAPI.as_view(), name='project-next'),
     # Label stream history
     path('<int:pk>/label-stream-history/', api.LabelStreamHistoryAPI.as_view(), name='label-stream-history'),
+    path('<int:pk>/label-stream-counts/', api.LabelStreamCountsAPI.as_view(), name='label-stream-counts'),
     # Validate label config in general
     path('validate/', api.LabelConfigValidateAPI.as_view(), name='label-config-validate'),
     # Validate label config for project
@@ -51,7 +52,9 @@ _api_urlpatterns = [
     path('<int:pk>/annotators/', api.ProjectAnnotatorsAPI.as_view(), name='project-annotators'),
     # Project members
     path('<int:pk>/members/', member_api.ProjectMemberListAPI.as_view(), name='project-member-list'),
-    path('<int:pk>/members/available/', member_api.ProjectMemberAvailableAPI.as_view(), name='project-member-available'),
+    path(
+        '<int:pk>/members/available/', member_api.ProjectMemberAvailableAPI.as_view(), name='project-member-available'
+    ),
     path('<int:pk>/members/<int:user_id>/', member_api.ProjectMemberAPI.as_view(), name='project-member'),
 ]
 

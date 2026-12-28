@@ -20,8 +20,10 @@ from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from users.functions import can_read_avatar
 
 from label_studio.io_storages.proxy_api import ResolveStorageUriAPIMixin
+from label_studio.io_storages.utils import DOCUMENT_SANDBOX_CSP, is_sandboxed_document_type
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +100,17 @@ def _decode_fileuri(raw: str) -> str:
         return unquote(raw)
 
 
+def _sandbox_document(response: HttpResponse) -> HttpResponse:
+    """Serve markup with an opaque origin so its scripts cannot act with the viewer's session.
+
+    This endpoint serves from the application origin, so it applies the shared fail-closed rule of the
+    storage resolve endpoints (``is_sandboxed_document_type``).
+    """
+    if is_sandboxed_document_type(response.get('Content-Type')):
+        response['Content-Security-Policy'] = DOCUMENT_SANDBOX_CSP
+    return response
+
+
 def _add_cors_headers(response: HttpResponse) -> HttpResponse:
     response['Access-Control-Allow-Origin'] = '*'
     response['Access-Control-Allow-Methods'] = 'GET, OPTIONS'
@@ -159,6 +172,11 @@ class ReactCodeResolveView(ResolveStorageUriAPIMixin, APIView):
         return _add_cors_headers(response)
 
     def get(self, request, *args, **kwargs):
+        # Every branch below (local uploads, avatars, storage resolve) returns bytes from the
+        # application origin, so a document type is sandboxed whichever branch served it.
+        return _sandbox_document(self._get(request, *args, **kwargs))
+
+    def _get(self, request, *args, **kwargs):
         token = kwargs.get('token')
         fileuri = request.GET.get('fileuri')
 
@@ -205,7 +223,7 @@ class ReactCodeResolveView(ResolveStorageUriAPIMixin, APIView):
         decoded_fileuri = _decode_fileuri(fileuri)
         if decoded_fileuri.startswith('/data/upload/'):
             return self._serve_local_upload(request, decoded_fileuri, project)
-        # FIT-2832: History / tab Userpics in the sandboxed shell need avatars without
+        # FIT-2832: History / tab avatars in the sandboxed shell need avatars without
         # session cookies. Canonical form is /data/avatars/... (also produced from
         # /storage-data/uploaded/?filepath=avatars/... by the FE URL rewrite).
         avatar_prefix = f'/data/{settings.AVATAR_PATH}/'
@@ -222,8 +240,8 @@ class ReactCodeResolveView(ResolveStorageUriAPIMixin, APIView):
     def _serve_avatar(self, request, url_path: str, requester) -> HttpResponse:
         """Serve a user avatar for sandboxed iframes (FIT-2832).
 
-        Mirrors DownloadStorageData's avatar branch: the requester must share an
-        organization with the avatar owner. Avatars are not project-scoped.
+        Same rule as DownloadStorageData's avatar branch (`can_read_avatar`).
+        Avatars are not project-scoped.
         """
         parts = url_path.lstrip('/').split('/')
         # /data/avatars/<filename...>
@@ -246,8 +264,7 @@ class ReactCodeResolveView(ResolveStorageUriAPIMixin, APIView):
             logger.error(f'Error looking up avatar owner for {url_path}: {exc}')
             return _add_cors_headers(HttpResponse(status=500))
 
-        org = getattr(requester, 'active_organization', None)
-        if owner is None or org is None or not org.has_user(owner):
+        if owner is None or not can_read_avatar(requester, owner):
             return _add_cors_headers(HttpResponse(status=403))
 
         try:

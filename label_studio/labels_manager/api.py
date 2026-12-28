@@ -223,16 +223,20 @@ class LabelLinkAPI(viewsets.ModelViewSet):
 
     def get_queryset(self):
         """Links of projects the requester can open; a hidden project's links are never listed."""
-        return LabelLink.objects.filter(
-            label__organization=self.request.user.active_organization,
-            project__in=visible_projects(self.request.user),
-        ).annotate(
-            annotations_count=Count(
-                'project__tasks__annotations',
-                filter=Q(
-                    project__tasks__annotations__result__icontains=Cast('label__value', output_field=CharField())
-                ),
+        return (
+            LabelLink.objects.filter(
+                label__organization=self.request.user.active_organization,
+                project__in=visible_projects(self.request.user),
             )
+            .annotate(
+                annotations_count=Count(
+                    'project__tasks__annotations',
+                    filter=Q(
+                        project__tasks__annotations__result__icontains=Cast('label__value', output_field=CharField())
+                    ),
+                )
+            )
+            .order_by('id')
         )
 
     @api_webhook('LABEL_LINK_UPDATED')
@@ -271,7 +275,9 @@ class LabelBulkUpdateAPI(views.APIView):
         project = serializer.validated_data['project']
         user = self.request.user
         manageable = None
-        if project is None:
+        if project is not None:
+            self.check_object_permissions(self.request, project)
+        else:
             # Without a project the rewrite is limited to projects the requester manages.
             manageable = visible_projects(user).filter(manageable_project_filter(user)).values('pk')
 

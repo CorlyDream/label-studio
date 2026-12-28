@@ -10,7 +10,7 @@ const TestAudioModel = types
   .model("TestAudioModel", { id: types.identifier })
   .volatile(() => ({ _ws: { duration: 12.5 }, _wfFrame: null }));
 
-import { AudioRegionModel } from "../AudioRegionModel";
+const { AudioRegionModel } = await import("../AudioRegionModel");
 import NormalizationMixin from "../../../mixins/Normalization";
 import RegionsMixin from "../../../mixins/Regions";
 import { AreaMixin } from "../../../mixins/AreaMixin";

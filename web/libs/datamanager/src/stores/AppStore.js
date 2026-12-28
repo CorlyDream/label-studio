@@ -5,8 +5,6 @@ import {
   emitDatamanagerTabEvent,
   labelingDisplayViewFromLsf,
 } from "../utils/datamanagerTelemetry";
-import { Modal } from "../components/Common/Modal/Modal";
-import { FF_LOPS_E_3, isFF } from "../utils/feature-flags";
 import { FF_PROJECT_DM_COLUMN_DEFAULTS, isActive } from "@humansignal/core/lib/utils/feature-flags";
 import { History } from "../utils/history";
 import { isDefined } from "../utils/utils";
@@ -19,6 +17,7 @@ import { User } from "./Users";
 import { ActivityObserver } from "../utils/ActivityObserver";
 import { normalizeColumnActionErrors } from "../utils/column-action-errors";
 import { parseDmQueryParam } from "../utils/helpers";
+import { labelStreamScopeParams } from "./labelStreamScope";
 
 /**
  * @type {ActivityObserver | null}
@@ -26,6 +25,16 @@ import { parseDmQueryParam } from "../utils/helpers";
 let networkActivity = null;
 
 const PROJECTS_FETCH_PERIOD = 20 * 1000; // interaction timer for 20 sec fetch period for project api
+
+/** The tab's ordering, selection and filters, as Data Manager actions receive them. */
+const viewActionParams = (view) => ({
+  ordering: view.ordering,
+  selectedItems: view.selected?.snapshot ?? { all: false, included: [] },
+  filters: {
+    conjunction: view.conjunction ?? "and",
+    items: view.serializedFilters ?? [],
+  },
+});
 
 export const AppStore = types
   .model("AppStore", {
@@ -89,6 +98,17 @@ export const AppStore = types
       return self.viewsStore.selected;
     },
 
+    /**
+     * Query params for the label stream history: the same filters, ordering and selection as next_task, so the
+     * history keeps only tasks this stream covers (FIT-3976). Empty for a whole-project stream.
+     */
+    get labelStreamHistoryParams() {
+      const view = self.currentView;
+      if (!view) return {};
+      const scope = labelStreamScopeParams(viewActionParams(view), localStorage.getItem("dm:labelstream:mode"));
+      return Object.keys(scope).length ? { query: JSON.stringify(scope) } : {};
+    },
+
     get dataStore() {
       switch (self.target) {
         case "tasks":
@@ -137,6 +157,9 @@ export const AppStore = types
     backgroundActionPending: false,
     projectFetch: false,
     requestsInFlight: new Map(),
+    // The confirmation or notice the store is asking for: `{ kind: "confirm" | "notice", content }`, where
+    // `content` is the dialog's props. The Data Manager root renders it (components/App/StoreDialogs).
+    pendingDialog: null,
   }))
   .actions((self) => ({
     toggleGridAnnotations() {
@@ -372,9 +395,10 @@ export const AppStore = types
       };
 
       if (self.LSF?.lsf?.annotationStore?.selected?.commentStore?.hasUnsaved) {
-        Modal.confirm({
+        self.showConfirm({
           title: "You have unsaved changes",
-          body: "There are comments which are not persisted. Please submit the annotation. Continuing will discard these comments.",
+          children:
+            "There are comments which are not persisted. Please submit the annotation. Continuing will discard these comments.",
           onOk() {
             nextAction();
           },
@@ -421,9 +445,10 @@ export const AppStore = types
       };
 
       if (self.LSF?.lsf?.annotationStore?.selected?.commentStore?.hasUnsaved) {
-        Modal.confirm({
+        self.showConfirm({
           title: "You have unsaved changes",
-          body: "There are comments which are not persisted. Please submit the annotation. Continuing will discard these comments.",
+          children:
+            "There are comments which are not persisted. Please submit the annotation. Continuing will discard these comments.",
           onOk() {
             nextAction();
           },
@@ -435,11 +460,26 @@ export const AppStore = types
       nextAction();
     },
 
+    /** Ask the user to confirm. `content` is the props of a ConfirmDialog (title, children, okText, onOk...). */
+    showConfirm(content) {
+      self.pendingDialog = { kind: "confirm", content };
+    },
+
+    /** Tell the user something. `content` is the props of an InfoDialog (title, children...). */
+    showNotice(content) {
+      self.pendingDialog = { kind: "notice", content };
+    },
+
+    /** Clears `dialog` once it has closed. A dialog its confirm button queued in the meantime is kept. */
+    dismissDialog(dialog) {
+      if (self.pendingDialog === dialog) self.pendingDialog = null;
+    },
+
     confirmLabelingConfigured() {
       if (!self.labelingIsConfigured) {
-        Modal.confirm({
+        self.showConfirm({
           title: "You're almost there!",
-          body: "Before you can annotate the data, set up labeling configuration",
+          children: "Before you can annotate the data, set up labeling configuration",
           onOk() {
             self.SDK.invoke("settingsClicked");
           },
@@ -589,11 +629,6 @@ export const AppStore = types
           self.project = Object.assign(self.project ?? {}, newProject ?? {});
         } else if (JSON.stringify(newProject ?? {}) !== JSON.stringify(self.project ?? {})) {
           self.project = newProject;
-        }
-        if (isFF(FF_LOPS_E_3)) {
-          const itemType = self.SDK.type === "DE" ? "dataset" : "project";
-
-          self.SDK.invoke(`${itemType}Updated`, self.project);
         }
       } catch {
         // When in timer (polling project counts) mode, we can still continue
@@ -763,6 +798,14 @@ export const AppStore = types
           return result;
         }
 
+        // Done is not an "Errors occurred" chip. The app ends the label stream on its finished screen.
+        const displayReason =
+          result?.response && typeof result.response === "object" ? result.response.display_context?.reason : undefined;
+        if (resultStatusCode === 403 && displayReason === "PROJECT_DONE") {
+          self.SDK.invoke("error", result);
+          return result;
+        }
+
         if (result.response) {
           try {
             self.serverError.set(methodName, {
@@ -803,7 +846,6 @@ export const AppStore = types
 
       const needsLock = self.availableActions.findIndex((a) => a.id === actionId) >= 0;
 
-      const { selected } = view;
       const actionCallback = self.SDK.getAction(actionId);
 
       if (view && needsLock && !actionCallback) view.lock();
@@ -811,34 +853,12 @@ export const AppStore = types
       const labelStreamMode = localStorage.getItem("dm:labelstream:mode");
 
       // @todo this is dirty way to sync across nested apps
-      // don't apply filters for "all" on "next_task"
-      const actionParams = {
-        ordering: view.ordering,
-        selectedItems: selected?.snapshot ?? { all: false, included: [] },
-        filters: {
-          conjunction: view.conjunction ?? "and",
-          items: view.serializedFilters ?? [],
-        },
-      };
+      const viewParams = viewActionParams(view);
+      // next_task sends only the params of the stream's mode (don't apply filters for "all")
+      const actionParams = actionId === "next_task" ? labelStreamScopeParams(viewParams, labelStreamMode) : viewParams;
 
       if (actionId === "add_data_field") {
         actionParams.visibleTaskIds = view.dataStore?.list?.map((task) => task.id) ?? [];
-      }
-
-      if (actionId === "next_task") {
-        const isSelectAll = actionParams.selectedItems.all === true;
-        const isAllLabelStreamMode = labelStreamMode === "all";
-        const isFilteredLabelStreamMode = labelStreamMode === "filtered";
-        if (isAllLabelStreamMode && !isSelectAll) {
-          delete actionParams.filters;
-
-          if (actionParams.selectedItems.all === false && actionParams.selectedItems.included.length === 0) {
-            delete actionParams.selectedItems;
-            delete actionParams.ordering;
-          }
-        } else if (isFilteredLabelStreamMode) {
-          delete actionParams.selectedItems;
-        }
       }
 
       if (actionCallback instanceof Function) {
@@ -896,7 +916,11 @@ export const AppStore = types
           // Keep the dialog open and let it render the specific message(s) instead of a
           // transient toast, so the user can correct their input without re-entering it.
           view?.unlock?.();
-          return { error: true, errorMessages: normalizeColumnActionErrors(result) };
+          return {
+            error: true,
+            errorMessages: normalizeColumnActionErrors(result),
+            validationErrors: result?.response?.validation_errors,
+          };
         }
 
         if (result.manual_refresh_required) {
