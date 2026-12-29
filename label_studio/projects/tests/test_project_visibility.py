@@ -22,6 +22,12 @@ HIDDEN_PROJECT_URLS = (
 class ProjectVisibilityTests(APITestCase):
     def test_list_search_pagination_and_counts_hide_other_project(self):
         world = make_access_world()
+        world.project_1.title = 'alpha-visible-project'
+        world.project_1.description = ''
+        world.project_1.save(update_fields=['title', 'description'])
+        world.project_2.title = 'zebra-hidden-project'
+        world.project_2.description = ''
+        world.project_2.save(update_fields=['title', 'description'])
         world.organization.jwt.legacy_api_tokens_enabled = True
         world.organization.jwt.save(update_fields=['legacy_api_tokens_enabled'])
         queued = TaskFactory(project=world.project_2, data={'text': 'queued for project 2'})
