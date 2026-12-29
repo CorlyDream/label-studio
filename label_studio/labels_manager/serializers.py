@@ -105,15 +105,7 @@ class OrganizationLabelField(serializers.PrimaryKeyRelatedField):
     queryset = Label.objects.all()
 
     def get_queryset(self):
-        from projects.access import visible_projects
-
-        user = self.context['request'].user
-        return (
-            super()
-            .get_queryset()
-            .filter(organization=user.active_organization, links__project__in=visible_projects(user))
-            .distinct()
-        )
+        return super().get_queryset().filter(organization=self.context['request'].user.active_organization)
 
 
 class LabelCreateSerializer(serializers.ModelSerializer):

@@ -3,7 +3,7 @@ import logging
 from core.permissions import ViewClassPermission, all_permissions
 from core.utils.common import load_func
 from django.conf import settings
-from django.db.models import CharField, Count, Prefetch, Q
+from django.db.models import CharField, Count, Q
 from django.db.models.functions import Cast
 from django.utils.decorators import method_decorator
 from django_filters.rest_framework import DjangoFilterBackend
@@ -15,9 +15,7 @@ from labels_manager.serializers import (
     LabelLinkSerializer,
     LabelSerializer,
 )
-from projects.access import visible_projects
 from rest_framework import views, viewsets
-from rest_framework.exceptions import PermissionDenied
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from webhooks.utils import api_webhook, api_webhook_for_delete
@@ -116,27 +114,8 @@ class LabelAPI(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user, organization=self.request.user.active_organization)
 
-    def _ensure_no_hidden_links(self, label):
-        visible_ids = visible_projects(self.request.user).values('pk')
-        if LabelLink.objects.filter(label_id=label.pk).exclude(project_id__in=visible_ids).exists():
-            raise PermissionDenied('Cannot modify a label linked to inaccessible projects.')
-
-    def perform_update(self, serializer):
-        self._ensure_no_hidden_links(serializer.instance)
-        super().perform_update(serializer)
-
-    def perform_destroy(self, instance):
-        self._ensure_no_hidden_links(instance)
-        super().perform_destroy(instance)
-
     def get_queryset(self):
-        user = self.request.user
-        visible = visible_projects(user)
-        return (
-            Label.objects.filter(organization=user.active_organization, links__project__in=visible)
-            .distinct()
-            .prefetch_related(Prefetch('links', queryset=LabelLink.objects.filter(project__in=visible)))
-        )
+        return Label.objects.filter(organization=self.request.user.active_organization).prefetch_related('links')
 
     def get_serializer_class(self):
         if self.request.method == 'POST':
@@ -236,10 +215,7 @@ class LabelLinkAPI(viewsets.ModelViewSet):
 
     def get_queryset(self):
         return (
-            LabelLink.objects.filter(
-                label__organization=self.request.user.active_organization,
-                project__in=visible_projects(self.request.user),
-            )
+            LabelLink.objects.filter(label__organization=self.request.user.active_organization)
             .annotate(
                 annotations_count=Count(
                     'project__tasks__annotations',
