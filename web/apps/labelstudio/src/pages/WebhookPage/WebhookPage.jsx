@@ -7,6 +7,7 @@ import { useProject } from "../../providers/ProjectProvider";
 import WebhookDetail from "./WebhookDetail";
 import WebhookList from "./WebhookList";
 import { createTitleFromSegments, useUpdatePageTitle } from "@humansignal/core";
+import { getProjectUiVisibility } from "@humansignal/core/lib/utils/project-ui-visibility";
 import { useAuth } from "@humansignal/core/providers/AuthProvider";
 
 const Webhook = () => {
@@ -93,7 +94,9 @@ const Webhook = () => {
     content = (
       <WebhookList
         canChangeWebhooks={
-          projectId !== undefined ? project?.access?.can_manage === true : permissions.can("organizations.change")
+          projectId !== undefined
+            ? getProjectUiVisibility(project).showWebhookManageActions
+            : permissions.can("organizations.change")
         }
         onSelectActive={setActiveWebhook}
         onAddWebhook={() => {

@@ -73,18 +73,14 @@ const ConnectedTabsItem = observer(function ConnectedTabsItem({ tab, ...props })
 const TabsSwitch = switchInjector(
   observer(({ sdk, views, tabs, selectedKey }) => {
     const editable = sdk.tabControls;
-    const canManageViews = sdk.project?.access?.can_manage !== false;
 
-    const onDragEnd = useCallback(
-      (result) => {
-        if (!canManageViews || !result.destination) {
-          return;
-        }
+    const onDragEnd = useCallback((result) => {
+      if (!result.destination) {
+        return;
+      }
 
-        views.updateViewOrder(result.source.index, result.destination.index);
-      },
-      [canManageViews, views],
-    );
+      views.updateViewOrder(result.source.index, result.destination.index);
+    }, []);
 
     return (
       <Tabs

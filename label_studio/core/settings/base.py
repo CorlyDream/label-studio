@@ -304,9 +304,8 @@ REST_FRAMEWORK = {
         'rest_framework.authentication.SessionAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': [
-        'rest_framework.permissions.IsAuthenticated',
-        'projects.action_permissions.ProjectActionPermission',
         'core.api_permissions.HasObjectPermission',
+        'rest_framework.permissions.IsAuthenticated',
     ],
     'EXCEPTION_HANDLER': 'core.utils.common.custom_exception_handler',
     'DEFAULT_RENDERER_CLASSES': ('rest_framework.renderers.JSONRenderer',),
@@ -822,7 +821,7 @@ CREATE_ORGANIZATION = 'organizations.functions.create_organization'
 SAVE_USER = 'users.functions.save_user'
 POST_PROCESS_REIMPORT = 'core.utils.common.empty'
 USER_SERIALIZER = 'users.serializers.BaseUserSerializer'
-WHOAMI_USER_SERIALIZER = 'users.serializers.BaseWhoAmIUserSerializer'
+WHOAMI_USER_SERIALIZER = 'users.access_serializers.ProjectAccessWhoAmIUserSerializer'
 USER_SERIALIZER_UPDATE = 'users.serializers.BaseUserSerializerUpdate'
 # Step-up authentication (users/step_up.py): how long a sign-in or password confirmation unlocks
 # credential and privilege actions on a cookie session, and the per-edition hooks
@@ -847,7 +846,7 @@ DATA_MANAGER_LIST_FILTER_MAX_VALUES = int(get_env('DATA_MANAGER_LIST_FILTER_MAX_
 BULK_UPDATE_IS_LABELED = 'tasks.functions.bulk_update_is_labeled_by_overlap'
 BULK_CREATE_ANNOTATIONS_FSM_INITIALIZER = None
 USER_LOGIN_FORM = 'users.forms.LoginForm'
-PROJECT_MIXIN = 'projects.mixins.ProjectMixin'
+PROJECT_MIXIN = 'projects.access_hooks.ProjectAccessMixin'
 TASK_MIXIN = 'tasks.mixins.TaskMixin'
 LSE_PROJECT = None
 GET_TASKS_AGREEMENT_QUERYSET = None
@@ -1185,7 +1184,7 @@ FSM_SYNC_PROJECT_STATE = 'fsm.project_transitions.sync_project_state'
 FSM_INFERENCE_FUNCTION = 'fsm.state_inference._get_or_infer_state'
 
 # Projects a user can access in their active organization, as one queryset (LSE adds role/workspace rules)
-ACCESSIBLE_PROJECTS_FUNCTION = 'projects.functions.access.accessible_projects'
+ACCESSIBLE_PROJECTS_FUNCTION = 'projects.access.visible_projects'
 FSM_INITIALIZATION_TRANSITION_NAME = 'fsm.utils._get_initialization_transition_name'
 
 # Used for async migrations. In LSE this is set to a real queue name, including here so we

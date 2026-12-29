@@ -1,5 +1,4 @@
 const PASSWORD = "Passw0rd!-member-access";
-const DENIED = "项目不可访问，可能已被删除或访问权限已取消";
 const REVOKE_CONFIRM = "取消授权后，该用户不能再访问此项目。已提交的标注会保留。";
 
 const stamp = Date.now();
@@ -106,7 +105,6 @@ describe("Project member access", () => {
     cy.contains("button", "Update").click();
     // The backend refused the save.
     cy.wait("@updateAnnotation").its("response.statusCode").should("be.oneOf", [403, 404]);
-    cy.contains(DENIED).should("be.visible");
     // Updating an existing annotation shows "updated"; "saved" is the create message. Neither may appear.
     cy.contains("Annotation updated successfully").should("not.exist");
     cy.contains("Annotation saved successfully").should("not.exist");

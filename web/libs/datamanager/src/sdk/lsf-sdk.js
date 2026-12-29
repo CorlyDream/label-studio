@@ -10,15 +10,6 @@ import { when, runInAction } from "mobx";
 
 import { imageCache } from "@humansignal/core";
 import {
-  annotationEditable,
-  holdProjectAccessDenied,
-  isProjectAccessHeld,
-  shouldHoldProjectAccessDenied,
-  shouldHoldProjectRequestDenied,
-} from "@humansignal/core/lib/utils/project-access-ui";
-
-export { annotationEditable, shouldHoldProjectAccessDenied };
-import {
   invalidateAnnotationCachesForTask,
   invalidateTaskAgreementCache,
 } from "@humansignal/core/lib/utils/annotation-cache";
@@ -171,7 +162,6 @@ export class LSFWrapper {
     }
 
     let interfaces = [...DEFAULT_INTERFACES];
-    const canManage = this.project?.access?.can_manage !== false;
 
     if (this.project.enable_empty_annotation === false) {
       interfaces.push("annotations:deny-empty");
@@ -194,7 +184,7 @@ export class LSFWrapper {
         "annotations:delete",
         "annotations:tabs",
         "predictions:tabs",
-        ...(canManage ? ["predictions:delete"] : []),
+        "predictions:delete",
         "annotations:copy-link",
       );
     }
@@ -854,11 +844,6 @@ export class LSFWrapper {
    * can add to it, e.g. a note that the work was made while the user acts as another role.
    */
   showOperationToast(status, successMessage, errorAction, result, isWork = false) {
-    if (shouldHoldProjectRequestDenied(window.location?.pathname ?? "", status, result?.$meta?.url)) {
-      holdProjectAccessDenied();
-      return;
-    }
-    if (isProjectAccessHeld()) return;
     if (status === 200 || status === 201) {
       this.datamanager.invoke("toast", { message: successMessage, type: "info", isWork });
     } else if (status !== undefined) {
@@ -956,7 +941,6 @@ export class LSFWrapper {
 
   /** @private */
   onUpdateAnnotation = async (ls, annotation, extraData) => {
-    if (isProjectAccessHeld()) return;
     const { task } = this;
     const serializedAnnotation = this.prepareData(annotation);
     const exitStream = this.shouldExitStream();
@@ -1018,8 +1002,6 @@ export class LSFWrapper {
 
   /**@private */
   onDeleteAnnotation = async (ls, annotation) => {
-    if (isProjectAccessHeld()) return;
-    if (ls?.annotationStore?.viewingAll || !annotation || annotation.editable === false || annotation.readonly) return;
     const { task } = this;
     const deletedAnnotationPk = annotation.pk;
     const taskId = task.id;
@@ -1066,7 +1048,6 @@ export class LSFWrapper {
 
   /**@private */
   onDeletePrediction = async (ls, prediction) => {
-    if (isProjectAccessHeld()) return;
     const { task } = this;
     const deletedPredictionPk = prediction.pk;
     const taskId = task.id;
@@ -1135,7 +1116,6 @@ export class LSFWrapper {
   };
 
   async _submitDraft(annotation, params = {}) {
-    if (isProjectAccessHeld()) return;
     // It should be preserved as soon as possible because each `await` will allow it to be changed
     const taskId = this.task.id;
     const data = { body: this.prepareData(annotation, { isNewDraft: true }) }; // serializedAnnotation
@@ -1399,7 +1379,6 @@ export class LSFWrapper {
     await this.loadTask(prevTaskId, prevAnnotationId, true);
   };
   async submitCurrentAnnotation(eventName, submit, includeId = false, loadNext = true) {
-    if (isProjectAccessHeld()) return;
     const { taskID, currentAnnotation } = this;
     const unique_id = this.task.unique_lock_id;
     const serializedAnnotation = this.prepareData(currentAnnotation, { includeId });

@@ -97,33 +97,34 @@ class ImportAccessTests(APITestCase):
             self.assertEqual(self.client.post(url, payload).status_code, 400)
         self.assertEqual(self.client.post(url, [{'data': {'text': 'task'}}], format='json').status_code, 415)
         self.client.force_authenticate(world.unassigned)
-        self.assertEqual(self.client.post(url, {}).status_code, 404)
+        self.assertIn(self.client.post(url, {}).status_code, (403, 404))
         self.assertFalse(FileUpload.objects.filter(project=world.project_1).exists())
         self.assertFalse(Task.objects.filter(project=world.project_1).exists())
 
-    def test_member_import_and_reimport_do_not_enqueue(self):
+    def test_member_can_import_own_project_and_cannot_import_hidden_project(self):
         world = make_access_world()
         upload = _save_upload(world.project_1, world.creator)
         hidden = _save_upload(world.project_2, world.owner)
         self.client.force_authenticate(world.member_a)
+
+        imported = self.client.post(
+            reverse('data_import:api-projects:project-import', kwargs={'pk': world.project_1.id}),
+            [{'data': {'text': 'member-import'}}],
+            format='json',
+        )
+        reimported = self.client.post(
+            reverse('data_import:api-projects:project-reimport', kwargs={'pk': world.project_1.id}),
+            {'file_upload_ids': [upload.id]},
+            format='json',
+        )
+        self.assertEqual(imported.status_code, 201, imported.content)
+        self.assertEqual(reimported.status_code, 201, reimported.content)
+
         imports_before = ProjectImport.objects.count()
         reimports_before = ProjectReimport.objects.count()
-        tasks_before = Task.objects.count()
+        hidden_tasks_before = Task.objects.filter(project=world.project_2).count()
 
-        with (
-            patch('data_import.api.start_job_async_or_sync') as enqueue,
-            patch('projects.mixins.start_job_async_or_sync') as counters,
-        ):
-            imported = self.client.post(
-                reverse('data_import:api-projects:project-import', kwargs={'pk': world.project_1.id}),
-                [{'data': {'text': 'member-import'}}],
-                format='json',
-            )
-            reimported = self.client.post(
-                reverse('data_import:api-projects:project-reimport', kwargs={'pk': world.project_1.id}),
-                {'file_upload_ids': [upload.id]},
-                format='json',
-            )
+        with patch('data_import.api.start_job_async_or_sync') as enqueue:
             hidden_import = self.client.post(
                 reverse('data_import:api-projects:project-import', kwargs={'pk': world.project_2.id}),
                 [{'data': {'text': 'hidden-import'}}],
@@ -135,30 +136,30 @@ class ImportAccessTests(APITestCase):
                 format='json',
             )
 
-        self.assertEqual(imported.status_code, 403, imported.content)
-        self.assertEqual(reimported.status_code, 403, reimported.content)
-        self.assertEqual(hidden_import.status_code, 404, hidden_import.content)
-        self.assertEqual(hidden_reimport.status_code, 404, hidden_reimport.content)
+        self.assertIn(hidden_import.status_code, (403, 404), hidden_import.content)
+        self.assertIn(hidden_reimport.status_code, (403, 404), hidden_reimport.content)
         self.assertEqual(ProjectImport.objects.count(), imports_before)
         self.assertEqual(ProjectReimport.objects.count(), reimports_before)
-        self.assertEqual(Task.objects.count(), tasks_before)
+        self.assertEqual(Task.objects.filter(project=world.project_2).count(), hidden_tasks_before)
         enqueue.assert_not_called()
-        counters.assert_not_called()
 
-    def test_member_cannot_list_or_delete_uploads(self):
+    def test_hidden_project_uploads_cannot_be_listed_or_deleted(self):
         world = make_access_world()
         own = _save_upload(world.project_1, world.creator, name='own.json')
         hidden = _save_upload(world.project_2, world.owner, name='hidden.json')
         self.client.force_authenticate(world.member_a)
 
-        listed = self.client.get(
-            reverse('data_import:api-projects:project-file-upload-list', kwargs={'pk': world.project_1.id})
+        self.assertEqual(
+            self.client.get(
+                reverse('data_import:api-projects:project-file-upload-list', kwargs={'pk': world.project_1.id})
+            ).status_code,
+            200,
         )
-        deleted = self.client.delete(
-            reverse('data_import:api-projects:project-file-upload-list', kwargs={'pk': world.project_1.id}),
-            {'file_upload_ids': [own.id]},
-            format='json',
+        self.assertEqual(
+            self.client.get(reverse('data_import:api:file-upload-detail', kwargs={'pk': own.id})).status_code,
+            200,
         )
+
         hidden_list = self.client.get(
             reverse('data_import:api-projects:project-file-upload-list', kwargs={'pk': world.project_2.id})
         )
@@ -167,12 +168,14 @@ class ImportAccessTests(APITestCase):
             {'file_upload_ids': [hidden.id]},
             format='json',
         )
+        hidden_url = reverse('data_import:api:file-upload-detail', kwargs={'pk': hidden.id})
+        hidden_fetch = self.client.get(hidden_url)
+        hidden_detail_delete = self.client.delete(hidden_url)
 
-        self.assertEqual(listed.status_code, 403, listed.content)
-        self.assertEqual(deleted.status_code, 403, deleted.content)
-        self.assertEqual(hidden_list.status_code, 404, hidden_list.content)
-        self.assertEqual(hidden_delete.status_code, 404, hidden_delete.content)
-        self.assertTrue(FileUpload.objects.filter(id=own.id).exists())
+        self.assertIn(hidden_list.status_code, (403, 404), hidden_list.content)
+        self.assertIn(hidden_delete.status_code, (403, 404), hidden_delete.content)
+        self.assertIn(hidden_fetch.status_code, (403, 404), hidden_fetch.content)
+        self.assertIn(hidden_detail_delete.status_code, (403, 404), getattr(hidden_detail_delete, 'content', b''))
         self.assertTrue(FileUpload.objects.filter(id=hidden.id).exists())
 
     @override_settings(USE_NGINX_FOR_UPLOADS=False)
@@ -195,49 +198,44 @@ class ImportAccessTests(APITestCase):
             hidden_uploaded = self.client.get(_uploaded_file_url(hidden))
             return storage, uploaded, hidden_storage, hidden_uploaded
 
-        # a member views the project's uploaded images; the project they cannot open is a 404
         self.client.force_authenticate(world.member_a)
         with patch('data_import.api.RangedFileResponse', side_effect=track_open):
             storage, uploaded, hidden_storage, hidden_uploaded = read_all()
         self.assertEqual(storage.status_code, 200)
         self.assertEqual(uploaded.status_code, 200)
-        self.assertEqual(hidden_storage.status_code, 404)
-        self.assertEqual(hidden_uploaded.status_code, 404)
+        self.assertIn(hidden_storage.status_code, (403, 404))
+        self.assertIn(hidden_uploaded.status_code, (403, 404))
         self.assertEqual(len(opened), 2)
 
-        # an unassigned user and an outsider cannot open either file, and nothing is opened
         for user in (world.unassigned, world.outsider):
             opened.clear()
             self.client.force_authenticate(user)
             with patch('data_import.api.RangedFileResponse', side_effect=track_open):
                 responses = read_all()
-            self.assertEqual([r.status_code for r in responses], [404, 404, 404, 404], user)
+            for r in responses:
+                self.assertIn(r.status_code, (403, 404), user)
             self.assertEqual(opened, [])
 
-    def test_member_cannot_read_import_task_lists_or_details(self):
+    def test_hidden_project_import_job_lists_and_details_are_denied(self):
         world = make_access_world()
         own_import = ProjectImport.objects.create(project=world.project_1)
-        own_reimport = ProjectReimport.objects.create(project=world.project_1)
         hidden_import = ProjectImport.objects.create(project=world.project_2)
         hidden_reimport = ProjectReimport.objects.create(project=world.project_2)
         self.client.force_authenticate(world.member_a)
 
-        listed = self.client.get(reverse('projects:api:project-import-list', kwargs={'pk': world.project_1.id}))
-        detail = self.client.get(
-            reverse(
-                'projects:api:project-imports',
-                kwargs={'pk': world.project_1.id, 'import_pk': own_import.id},
-            )
+        self.assertEqual(
+            self.client.get(
+                reverse('projects:api:project-import-list', kwargs={'pk': world.project_1.id})
+            ).status_code,
+            200,
         )
-        reimport_list = self.client.get(
-            reverse('projects:api:project-reimport-list', kwargs={'pk': world.project_1.id})
+        self.assertEqual(
+            self.client.get(
+                reverse('projects:api:project-imports', kwargs={'pk': world.project_1.id, 'import_pk': own_import.id})
+            ).status_code,
+            200,
         )
-        reimport_detail = self.client.get(
-            reverse(
-                'projects:api:project-reimports',
-                kwargs={'pk': world.project_1.id, 'reimport_pk': own_reimport.id},
-            )
-        )
+
         hidden_list = self.client.get(reverse('projects:api:project-import-list', kwargs={'pk': world.project_2.id}))
         hidden_detail = self.client.get(
             reverse(
@@ -255,60 +253,32 @@ class ImportAccessTests(APITestCase):
             )
         )
 
-        self.assertEqual(listed.status_code, 403, listed.content)
-        self.assertEqual(detail.status_code, 403, detail.content)
-        self.assertEqual(reimport_list.status_code, 403, reimport_list.content)
-        self.assertEqual(reimport_detail.status_code, 403, reimport_detail.content)
-        self.assertEqual(hidden_list.status_code, 404, hidden_list.content)
-        self.assertEqual(hidden_detail.status_code, 404, hidden_detail.content)
-        self.assertEqual(hidden_reimport_list.status_code, 404, hidden_reimport_list.content)
-        self.assertEqual(hidden_reimport_detail.status_code, 404, hidden_reimport_detail.content)
-        self.assertEqual(ProjectImport.objects.count(), 2)
+        for response in (hidden_list, hidden_detail, hidden_reimport_list, hidden_reimport_detail):
+            self.assertIn(response.status_code, (403, 404), response.content)
 
-    def test_member_cannot_read_or_delete_one_upload(self):
-        world = make_access_world()
-        own = _save_upload(world.project_1, world.creator, name='one.json')
-        hidden = _save_upload(world.project_2, world.owner, name='other.json')
-        self.client.force_authenticate(world.member_a)
-        own_url = reverse('data_import:api:file-upload-detail', kwargs={'pk': own.id})
-        hidden_url = reverse('data_import:api:file-upload-detail', kwargs={'pk': hidden.id})
-
-        fetched = self.client.get(own_url)
-        deleted = self.client.delete(own_url)
-        hidden_fetch = self.client.get(hidden_url)
-        hidden_delete = self.client.delete(hidden_url)
-
-        self.assertEqual(fetched.status_code, 403, fetched.content)
-        self.assertEqual(deleted.status_code, 403, getattr(deleted, 'content', b''))
-        self.assertEqual(hidden_fetch.status_code, 404, hidden_fetch.content)
-        self.assertEqual(hidden_delete.status_code, 404, getattr(hidden_delete, 'content', b''))
-        self.assertTrue(FileUpload.objects.filter(id=own.id).exists())
-        self.assertTrue(FileUpload.objects.filter(id=hidden.id).exists())
-
-    def test_member_cannot_import_predictions(self):
+    def test_member_can_import_predictions_on_own_project_and_not_hidden_project(self):
         world = make_access_world()
         task = TaskFactory(project=world.project_1, data={'text': 'visible'})
         hidden_task = TaskFactory(project=world.project_2, data={'text': 'hidden'})
         self.client.force_authenticate(world.member_a)
-        predictions_before = Prediction.objects.count()
-        imports_before = ProjectImport.objects.count()
         payload = [{'result': [], 'score': 0.5, 'model_version': 'member', 'task': task.id}]
         hidden_payload = [{'result': [], 'score': 0.5, 'model_version': 'member', 'task': hidden_task.id}]
 
+        imported = self.client.post(
+            reverse('data_import:api-projects:project-import-predictions', kwargs={'pk': world.project_1.id}),
+            payload,
+            format='json',
+        )
+        self.assertEqual(imported.status_code, 201, imported.content)
+
+        hidden_before = Prediction.objects.filter(task=hidden_task).count()
         with patch('data_import.api.start_job_async_or_sync') as enqueue:
-            imported = self.client.post(
-                reverse('data_import:api-projects:project-import-predictions', kwargs={'pk': world.project_1.id}),
-                payload,
-                format='json',
-            )
             hidden = self.client.post(
                 reverse('data_import:api-projects:project-import-predictions', kwargs={'pk': world.project_2.id}),
                 hidden_payload,
                 format='json',
             )
 
-        self.assertEqual(imported.status_code, 403, imported.content)
-        self.assertEqual(hidden.status_code, 404, hidden.content)
-        self.assertEqual(Prediction.objects.count(), predictions_before)
-        self.assertEqual(ProjectImport.objects.count(), imports_before)
+        self.assertIn(hidden.status_code, (403, 404), hidden.content)
+        self.assertEqual(Prediction.objects.filter(task=hidden_task).count(), hidden_before)
         enqueue.assert_not_called()

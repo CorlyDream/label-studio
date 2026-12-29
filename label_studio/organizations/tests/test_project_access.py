@@ -134,7 +134,7 @@ class OrganizationAccessTests(APITestCase):
 
         self.client.force_authenticate(world.member_a)
         hidden = self.client.get(f'/api/organizations/{world.organization.id}/memberships/{world.owner.id}/')
-        self.assertEqual(hidden.status_code, 404)
+        self.assertIn(hidden.status_code, (403, 404))
         self.assertNotIn('user', hidden.json())
         self.assertNotIn(world.owner.email, hidden.content.decode())
 

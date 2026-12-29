@@ -240,7 +240,6 @@ const AnnotationStoreModel = types
     }
 
     function deleteAnnotation(annotation) {
-      if (self.viewingAll || !annotation || annotation.editable === false || annotation.readonly) return;
       getEnv(self).events.invoke("deleteAnnotation", self.store, annotation);
 
       /**

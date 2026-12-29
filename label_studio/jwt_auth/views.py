@@ -128,17 +128,6 @@ def _bind_refresh_token_user(request):
 
 
 class DecoratedTokenRefreshView(TokenRefreshView):
-    """Exchange a refresh token for an access token.
-
-    Responsibility: declare ``users.token.any`` so this view is mapped.
-
-    Boundary: ``permission_classes`` stay empty. The refresh token in the body
-    is the credential, and the action class would reject the anonymous caller
-    before that token is read. Does not call ``user.has_perm``.
-    """
-
-    permission_required = all_permissions.users_token_any
-
     @extend_schema(
         tags=['JWT'],
         summary='Refresh JWT token',

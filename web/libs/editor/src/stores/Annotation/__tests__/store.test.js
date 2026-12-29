@@ -300,50 +300,6 @@ describe("Annotation store (store.js)", () => {
   });
 
   describe("deleteAnnotation and clearDeletedParents", () => {
-    it.each([
-      [1, true, true],
-      [2, true, true],
-      [null, true, true],
-      [1, false, false],
-    ])("deletion respects read-only state without author restriction (owner=%j, editable=%j)", (owner, editable, allowed) => {
-      const store = createStore({
-        interfaces: ["basic", "annotations:delete"],
-        users: [{ id: 1 }, { id: 2 }],
-        user: 1,
-      });
-      store.initializeStore({});
-      const annotation = store.annotationStore.addAnnotation({
-        pk: "41",
-        user: owner,
-        result: [],
-      });
-      store.annotationStore.selectAnnotation(annotation.id);
-      if (!editable) annotation.setEditable(false);
-      mockInvoke.mockClear();
-
-      store.annotationStore.deleteAnnotation(annotation);
-
-      expect(store.annotationStore.annotations).toHaveLength(allowed ? 0 : 1);
-      if (!allowed) {
-        expect(store.annotationStore.selected).toBe(annotation);
-        expect(mockInvoke).not.toHaveBeenCalled();
-      }
-    });
-
-    it("view all prevents direct annotation deletion", () => {
-      const store = createStore({ interfaces: ["annotations:delete", "annotations:view-all"] });
-      store.initializeStore({});
-      const annotation = store.annotationStore.addAnnotation({ result: [] });
-      store.annotationStore.selectAnnotation(annotation.id);
-      store.annotationStore.toggleViewingAllAnnotations();
-      mockInvoke.mockClear();
-
-      store.annotationStore.deleteAnnotation(annotation);
-
-      expect(store.annotationStore.annotations).toHaveLength(1);
-      expect(mockInvoke).not.toHaveBeenCalled();
-    });
-
     it("deleteAnnotation destroys annotation and selects next", () => {
       const store = createStore();
       store.initializeStore({});

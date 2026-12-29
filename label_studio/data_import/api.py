@@ -30,7 +30,6 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from io_storages.utils import DOCUMENT_SANDBOX_CSP, is_sandboxed_document_type
 from label_studio_sdk.label_interface import LabelInterface
-from projects.action_permissions import ensure_project_manage, ensure_project_visible
 from projects.import_health import mark_import_job_finished
 from projects.models import Project, ProjectImport, ProjectReimport
 from ranged_fileresponse import RangedFileResponse
@@ -58,7 +57,7 @@ from .functions import (
     set_import_background_failure,
     set_reimport_background_failure,
 )
-from .models import FileUpload
+from .models import FileUpload, get_readable_file_upload
 from .serializers import FileUploadSerializer, ImportApiSerializer, PredictionSerializer
 from .uploader import check_tasks_max_file_size, create_file_upload, create_file_uploads, load_tasks
 
@@ -466,7 +465,6 @@ class ImportAPI(GetParentObjectMixin, generics.CreateAPIView):
         preannotated_from_fields = list_of_strings_from_request(request.query_params, 'preannotated_from_fields', None)
 
         project = self.parent_object
-        ensure_project_manage(self.request.user, project)
 
         if settings.VERSION_EDITION != 'Community':
             return self.async_import(request, project, preannotated_from_fields, commit_to_project, return_task_ids)
@@ -536,7 +534,7 @@ class ImportPredictionsAPI(generics.CreateAPIView):
     def create(self, request, *args, **kwargs):
         # check project permissions
         project = generics.get_object_or_404(Project.objects.for_user(request.user), pk=self.kwargs['pk'])
-        ensure_project_manage(request.user, project)
+        self.check_object_permissions(request, project)
         request.user.project = project
 
         # Use feature flag to control memory-efficient implementation rollout
@@ -903,7 +901,6 @@ class ReImportAPI(ImportAPI):
         file_upload_ids = self.request.data.get('file_upload_ids')
 
         project = self.parent_object
-        ensure_project_manage(self.request.user, project)
 
         if not file_upload_ids:
             return Response(
@@ -998,7 +995,6 @@ class FileUploadListAPI(
 
     def get_queryset(self):
         project = self.parent_object
-        ensure_project_manage(self.request.user, project)
         if project.is_draft or bool_from_request(self.request.query_params, 'all', False):
             # If project is in draft state, we return all uploaded files, ignoring queried ids
             logger.debug(f'Return all uploaded files for draft project {project}')
@@ -1014,7 +1010,6 @@ class FileUploadListAPI(
 
     def delete(self, request, *args, **kwargs):
         project = self.parent_object
-        ensure_project_manage(request.user, project)
         ids = self.request.data.get('file_upload_ids')
         if ids is None:
             deleted, _ = FileUpload.objects.filter(project=project).delete()
@@ -1076,23 +1071,6 @@ class FileUploadAPI(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = FileUploadSerializer
     queryset = FileUpload.objects.all()
 
-    def get_object(self):
-        """Load the upload, then require management before the response or any write.
-
-        Responsibility: fetch the ``FileUpload`` named by the URL, then call
-        ``ensure_project_manage`` before GET, PATCH, PUT, or DELETE continues.
-
-        Boundary: an invisible project is ``NotFound``. A visible project the
-        caller cannot manage is ``PermissionDenied``. Does not call
-        ``has_permission``.
-        """
-        queryset = self.filter_queryset(self.get_queryset())
-        lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
-        upload = generics.get_object_or_404(queryset, **{self.lookup_field: self.kwargs[lookup_url_kwarg]})
-        ensure_project_manage(self.request.user, upload.project)
-        self.request.user.project = upload.project
-        return upload
-
     def get(self, *args, **kwargs):
         return super(FileUploadAPI, self).get(*args, **kwargs)
 
@@ -1140,9 +1118,8 @@ class UploadedFileResponse(generics.RetrieveAPIView):
         if file_upload is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
 
-        request.user.project = file_upload.project
-        # Reading an uploaded file is project access: a member views the images they annotate.
-        ensure_project_visible(request.user, file_upload.project)
+        if not file_upload.has_permission(request.user):
+            return Response(status=status.HTTP_403_FORBIDDEN)
 
         file = file_upload.file
         if file.storage.exists(file.name):
@@ -1198,19 +1175,9 @@ class DownloadStorageData(APIView):
         file_obj = None
         if filepath.startswith(settings.UPLOAD_DIR):
             logger.debug(f'Fetch uploaded file by user {request.user.id} => {filepath}')
-            file_upload = FileUpload.objects.filter(file=filepath).last()
-
+            file_upload = get_readable_file_upload(request.user, filepath)
             if file_upload is not None:
-                project = file_upload.project
-                # Persisted uploads have a Project. Stand-in objects in storage
-                # unit tests do not, and keep the previous permission check.
-                if isinstance(project, Project):
-                    request.user.project = project
-                    # Reading is project access; uploading or deleting files stays manage-only.
-                    ensure_project_visible(request.user, project)
-                    file_obj = file_upload.file
-                elif file_upload.has_permission(request.user):
-                    file_obj = file_upload.file
+                file_obj = file_upload.file
         elif filepath.startswith(settings.AVATAR_PATH):
             user = User.objects.filter(avatar=filepath).first()
             if user is not None and can_read_avatar(request.user, user):

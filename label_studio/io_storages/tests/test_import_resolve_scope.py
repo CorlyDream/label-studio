@@ -117,7 +117,7 @@ class TestTaskResolveScope:
 
     def test_dot_segment_escape_is_refused(self, business_client, storage, task):
         response = _task_resolve(business_client, task, 's3://shared-bucket/team-a/../team-b/secret.json')
-        assert response.status_code in (400, 404)
+        assert response.status_code == 404
 
     def test_control_character_dot_segment_escape_is_refused(self, business_client, storage, task):
         response = _task_resolve(business_client, task, 's3://shared-bucket/team-a/.\t./team-b/secret.json')

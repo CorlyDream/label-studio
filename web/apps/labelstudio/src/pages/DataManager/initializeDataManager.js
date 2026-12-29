@@ -1,4 +1,5 @@
 import { loadAndApplyProjectHotkeys } from "@humansignal/app-common/pages/AccountSettings/hooks/useHotkeys";
+import { buildDataManagerUiOverrides } from "@humansignal/core/lib/utils/project-ui-visibility";
 import { APIConfig } from "./api-config";
 
 /**
@@ -28,7 +29,9 @@ export const initializeDataManager = async (root, props, params, { isCancelled }
     }
 
     const { ...settings } = root.dataset;
-    const canManage = params.project?.access?.can_manage !== false;
+    const { interfaces, toolbar, tabControls, role, interfacesModifier } = buildDataManagerUiOverrides(params.project, {
+      autoAnnotation: params.autoAnnotation,
+    });
 
     const dmConfig = {
       root,
@@ -39,28 +42,13 @@ export const initializeDataManager = async (root, props, params, { isCancelled }
       polling: window.APP_SETTINGS?.polling,
       showPreviews: false,
       apiEndpoints: APIConfig.endpoints,
-      interfaces: {
-        import: canManage,
-        export: canManage,
-        backButton: false,
-        labelingHeader: false,
-        autoAnnotation: params.autoAnnotation,
-      },
-      ...(canManage
-        ? {}
-        : {
-            toolbar:
-              "grid-select-all filters ordering label-button loading-possum error-box | refresh density-toggle grid-size view-toggle",
-            tabControls: {
-              add: false,
-              delete: false,
-              edit: false,
-              duplicate: false,
-              lock: false,
-            },
-          }),
+      interfaces,
+      ...(toolbar ? { toolbar } : {}),
+      ...(tabControls ? { tabControls } : {}),
+      ...(role ? { role } : {}),
       labelStudio: {
         keymap: window.APP_SETTINGS.editor_keymap,
+        ...(interfacesModifier ? { interfacesModifier } : {}),
       },
       ...props,
       ...settings,

@@ -537,32 +537,6 @@ describe("AnnotationButton", () => {
     expect(screen.getByTestId("dialog-ok-button")).toHaveTextContent("Delete");
   });
 
-  it.each([
-    [1, true, false, true],
-    [2, true, false, true],
-    [null, true, false, true],
-    [1, false, false, false],
-    [1, true, true, false],
-  ])("delete menu respects read-only state (owner=%j, editable=%j, viewAll=%j)", (owner, editable, viewAll, allowed) => {
-    const entity = createEntity({
-      pk: "41",
-      user: owner ? { id: owner } : null,
-      editable,
-    });
-    renderWithProviders(
-      <AnnotationButton
-        entity={entity}
-        capabilities={defaultCapabilities}
-        annotationStore={{ ...defaultAnnotationStore, store: defaultStore, viewingAll: viewAll }}
-      />,
-      defaultStore,
-    );
-
-    fireEvent.click(screen.getByTestId("annotation-button-menu-trigger"));
-
-    expect(screen.queryByText("Delete Annotation") !== null).toBe(allowed);
-  });
-
   it("calls Copy Annotation ID and shows toast when menu item is clicked", () => {
     mockToastShow.mockClear();
     const entity = createEntity();

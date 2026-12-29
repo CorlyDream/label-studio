@@ -132,19 +132,9 @@ class ModelProviderConnection(models.Model):
     )
 
     def has_permission(self, user):
-        """Allow only the owner of this connection's organization.
+        from projects.access import is_org_owner
 
-        Responsibility: provider credentials belong to the organization owner.
-
-        Boundary: a project creator who is not the organization owner is denied.
-        An inactive account, a missing organization, or a user outside the
-        organization is denied. Does not call ``user.has_perm``. Staff and
-        superuser flags are ignored.
-        """
-        from projects.action_permissions import ensure_org_owner
-
-        ensure_org_owner(user, self.organization)
-        return True
+        return is_org_owner(user, self.organization)
 
     def update_budget_total_spent_from_predictions_meta(self, predictions_meta: List[PredictionMeta]):
         total_cost = sum(meta.total_cost or 0 for meta in predictions_meta)

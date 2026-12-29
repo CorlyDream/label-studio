@@ -21,8 +21,7 @@ from organizations.serializers import (
     OrganizationMemberSerializer,
     OrganizationSerializer,
 )
-from projects.access import visible_projects
-from projects.action_permissions import ProjectActionPermission, ensure_org_owner
+from projects.access import require_org_owner, visible_projects
 from projects.models import Project
 from rest_framework import generics, status
 from rest_framework.exceptions import NotFound, PermissionDenied
@@ -82,7 +81,7 @@ class OrganizationListAPI(generics.ListCreateAPIView):
     def post(self, request, *args, **kwargs):
         if not settings.ALLOW_ORGANIZATION_CREATION:
             raise PermissionDenied('Creating organizations over the API is disabled on this instance')
-        ensure_org_owner(request.user, request.user.active_organization)
+        require_org_owner(request.user, request.user.active_organization)
         return super(OrganizationListAPI, self).post(request, *args, **kwargs)
 
 
@@ -219,7 +218,7 @@ class OrganizationMemberListAPI(generics.ListAPIView):
 
         Responsibility: return the member page for organization administration.
 
-        Boundary: ``ensure_org_owner`` rejects an inactive account, a missing
+        Boundary: ``require_org_owner`` rejects an inactive account, a missing
         organization, a mismatched ``active_organization``, or a soft-deleted
         membership with ``NotFound``, and a live member who is not the owner
         with ``PermissionDenied``. Created and contributed projects in the
@@ -227,7 +226,7 @@ class OrganizationMemberListAPI(generics.ListAPIView):
         ``user.has_perm``.
         """
         organization = generics.get_object_or_404(Organization, pk=self.kwargs[self.lookup_field])
-        ensure_org_owner(request.user, organization)
+        require_org_owner(request.user, organization)
         page = self.paginated_members  # Using cached property to avoid multiple queries
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
@@ -301,7 +300,7 @@ class OrganizationMemberDetailAPI(GetParentObjectMixin, generics.RetrieveDestroy
     @property
     def permission_classes(self):
         if self.request.method == 'DELETE':
-            return [IsAuthenticated, ProjectActionPermission, HasObjectPermission]
+            return [IsAuthenticated, HasObjectPermission]
         return api_settings.DEFAULT_PERMISSION_CLASSES
 
     def get_queryset(self):
@@ -315,36 +314,15 @@ class OrganizationMemberDetailAPI(GetParentObjectMixin, generics.RetrieveDestroy
         }
 
     def get(self, request, pk, user_pk):
-        """Return one membership of the requester's active organization.
-
-        Responsibility: read a member of the organization in the URL.
-
-        Boundary: the parent check only proves a live membership.
-        ``organizations.view`` is SELF, and an Organization has no
-        ``user_id``, so that check does not compare ``active_organization``.
-        A live member of this organization whose active organization is
-        somewhere else is ``NotFound`` before the member row is loaded.
-        Object permissions are not run on the membership row, because SELF
-        would hide every other member. Does not call ``user.has_perm``.
-        """
-        organization = self.parent_object
-        if getattr(request.user, 'active_organization_id', None) != organization.id:
-            raise NotFound()
-        member = get_object_or_404(self.get_queryset(), user=user_pk)
-        serializer = self.get_serializer(member)
+        queryset = self.get_queryset()
+        user = get_object_or_404(queryset, user=user_pk)
+        self.check_object_permissions(request, user)
+        serializer = self.get_serializer(user)
         return Response(serializer.data)
 
     def delete(self, request, pk=None, user_pk=None):
-        """Soft-delete a member of the organization the requester owns.
-
-        Responsibility: remove another member from the active organization.
-
-        Boundary: ``ensure_org_owner`` rejects anyone except the live owner of
-        this organization. The owner cannot remove themself. Does not call
-        ``user.has_perm``.
-        """
         org = self.parent_object
-        ensure_org_owner(request.user, org)
+        require_org_owner(request.user, org)
         if org != request.user.active_organization:
             raise PermissionDenied('You can delete members only for your current active organization')
 
@@ -400,39 +378,16 @@ class OrganizationAPI(generics.RetrieveUpdateAPIView):
     redirect_kwarg = 'pk'
 
     def get(self, request, *args, **kwargs):
-        """Return settings for the organization the requester owns.
-
-        Responsibility: read one organization's settings.
-
-        Boundary: ``ensure_org_owner`` allows only the live owner of this
-        organization. Does not call ``user.has_perm``.
-        """
-        ensure_org_owner(request.user, self.get_object())
+        require_org_owner(request.user, self.get_object())
         return super(OrganizationAPI, self).get(request, *args, **kwargs)
 
     def patch(self, request, *args, **kwargs):
-        """Update settings for the organization the requester owns.
-
-        Responsibility: write one organization's settings.
-
-        Boundary: ``ensure_org_owner`` allows only the live owner of this
-        organization, and it runs before the serializer saves. Does not call
-        ``user.has_perm``.
-        """
-        ensure_org_owner(request.user, self.get_object())
+        require_org_owner(request.user, self.get_object())
         return super(OrganizationAPI, self).patch(request, *args, **kwargs)
 
     @extend_schema(exclude=True)
     def put(self, request, *args, **kwargs):
-        """Replace settings for the organization the requester owns.
-
-        Responsibility: write one organization's settings.
-
-        Boundary: ``ensure_org_owner`` allows only the live owner of this
-        organization, and it runs before the serializer saves. Does not call
-        ``user.has_perm``.
-        """
-        ensure_org_owner(request.user, self.get_object())
+        require_org_owner(request.user, self.get_object())
         return super(OrganizationAPI, self).put(request, *args, **kwargs)
 
 
@@ -460,12 +415,12 @@ class OrganizationInviteAPI(generics.RetrieveAPIView):
 
         Responsibility: show the current organization invite token.
 
-        Boundary: ``ensure_org_owner`` allows only the live owner of the
+        Boundary: ``require_org_owner`` allows only the live owner of the
         requester's active organization. Does not rotate the token and does
         not call ``user.has_perm``.
         """
         org = request.user.active_organization
-        ensure_org_owner(request.user, org)
+        require_org_owner(request.user, org)
         invite_url = '{}?token={}'.format(reverse('user-signup'), org.token)
         if hasattr(settings, 'FORCE_SCRIPT_NAME') and settings.FORCE_SCRIPT_NAME:
             invite_url = invite_url.replace(settings.FORCE_SCRIPT_NAME, '', 1)
@@ -504,12 +459,12 @@ class OrganizationResetTokenAPI(APIView):
 
         Responsibility: issue a new organization invite token.
 
-        Boundary: ``ensure_org_owner`` allows only the live owner of the
+        Boundary: ``require_org_owner`` allows only the live owner of the
         requester's active organization, and it runs before ``reset_token``.
         Does not call ``user.has_perm``.
         """
         org = request.user.active_organization
-        ensure_org_owner(request.user, org)
+        require_org_owner(request.user, org)
         org.reset_token()
         logger.debug(f'New token for organization {org.pk}')
         invite_url = '{}?token={}'.format(reverse('user-signup'), org.token)

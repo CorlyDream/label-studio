@@ -5,7 +5,6 @@ from django.conf import settings
 from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from io_storages.base_models import ImportStorage
-from projects.action_permissions import ensure_project_manage
 from projects.models import Project
 from rest_framework import generics
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -17,28 +16,6 @@ from .redis.api import RedisExportStorageListAPI, RedisImportStorageListAPI
 from .s3.api import S3ExportStorageListAPI, S3ImportStorageListAPI
 
 logger = logging.getLogger(__name__)
-
-
-def _project_reassigned(data, current_project_id) -> bool:
-    """Return whether the payload moves a storage onto a different project.
-
-    Responsibility: detect a project change before validation opens a connection
-    or listing walks objects.
-
-    Boundary: an omitted project field is not a change. A different id, an empty
-    value on a project-bound row, or a non-numeric id is a change, including when
-    the caller can manage both projects. This does not persist the row.
-    """
-    if not hasattr(data, '__contains__') or 'project' not in data:
-        return False
-    raw = data.get('project')
-    if raw in (None, ''):
-        return current_project_id is not None
-    try:
-        submitted = int(raw)
-    except (TypeError, ValueError):
-        return True
-    return submitted != current_project_id
 
 
 def check_storage_project_permission(user, project_id):
@@ -75,36 +52,17 @@ def validate_storage_instance(request, serializer_class):
 
     storage_id = request.data.get('id')
     instance = None
-    project = None
 
     if storage_id:
         instance = get_object_or_404(serializer_class.Meta.model.objects.all(), pk=storage_id)
-        project = instance.project
-    else:
-        project_id = request.data.get('project')
-        if project_id not in (None, ''):
-            try:
-                project = Project.objects.filter(pk=project_id).first()
-            except (TypeError, ValueError):
-                project = None
-    if project is not None:
-        ensure_project_manage(request.user, project)
-        request.user.project = project
+        if not instance.has_permission(request.user):
+            raise PermissionDenied()
 
-    # S3 validation opens a client inside is_valid(), and update() would persist
-    # a new project. Reject the move before either of those.
-    if instance is not None and _project_reassigned(request.data, instance.project_id):
-        raise ValidationError('The project cannot be changed.')
+    # Before is_valid(): concrete serializers often call validate_connection() inside validate().
+    check_storage_project_permission(request.user, request.data.get('project'))
 
-    data = request.data.copy()
-    if instance is not None:
-        # Validation forms submit blank values for redacted credentials. Keep
-        # reusing those credentials while passing the authorized row to validation.
-        for field in getattr(serializer_class, 'secure_fields', ()):
-            if field in data and not data[field]:
-                data[field] = getattr(instance, field)
-
-    serializer = serializer_class(instance=instance, data=data, context={'request': request})
+    # combine instance fields with request.data
+    serializer = serializer_class(data=request.data, context={'request': request})
     serializer.is_valid(raise_exception=True)
 
     # if storage exists, we have to use instance from DB,
@@ -283,35 +241,19 @@ def resolve_own_collection_export_storage(url, project):
     match on bucket name alone and are commonly shared across an organization,
     so accepting any key in the bucket would let a client-supplied URI read
     every other project's exported data through a task it happens to can view.
-
-    Prefer a connection whose configured prefix contains the key. If none fits,
-    retain the first own-collection match so the API boundary check can preserve
-    its separate responses for unsafe keys (400) and unmatched prefixes (404).
     """
-    from io_storages.localfiles.functions import key_within_prefix
     from io_storages.utils import is_own_collection_key, parse_bucket_uri
 
     if not isinstance(url, str):
         return None
-    remaining = list(project.get_all_export_storage_objects)
-    seen = set()
-    fallback = None
-    while remaining:
-        storage = get_storage_by_url(url, remaining)
-        if storage is None or id(storage) in seen:
-            break
-        seen.add(id(storage))
-        remaining = [candidate for candidate in remaining if candidate is not storage]
-        uri = parse_bucket_uri(url, storage)
-        if uri is None or not is_own_collection_key(uri.path, project.organization_id, project.id):
-            logger.warning(f'Refusing export-storage resolution outside project {project.id} own collection folder')
-            return None
-        if fallback is None:
-            fallback = storage
-        prefix = getattr(storage, 'prefix', None)
-        if not isinstance(prefix, str) or prefix == '' or key_within_prefix(uri.path, prefix):
-            return storage
-    return fallback
+    storage = get_storage_by_url(url, project.get_all_export_storage_objects)
+    if storage is None:
+        return None
+    uri = parse_bucket_uri(url, storage)
+    if uri is None or not is_own_collection_key(uri.path, project.organization_id, project.id):
+        logger.warning(f'Refusing export-storage resolution outside project {project.id} own collection folder')
+        return None
+    return storage
 
 
 def get_import_storage_link_prefetches() -> list[Prefetch]:
