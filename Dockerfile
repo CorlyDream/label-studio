@@ -1,5 +1,4 @@
 # syntax=docker/dockerfile:1
-ARG ROCKY_VERSION=10.3
 ARG PYTHON_VERSION=3.14
 ARG UV_VERSION=0.13
 ARG BUN_VERSION=1.3
@@ -9,9 +8,12 @@ ARG BUN_VERSION=1.3
 # Stages:
 #   uv                pinned uv binary
 #   frontend-builder  frontend assets (Bun, Debian; only its output is copied)
-#   venv-builder      Python venv and static files (Rocky)
-#   rootfs            runtime OS packages in an empty root (Rocky)
-#   production        FROM scratch: rootfs + app
+#   venv-builder      Python venv and static files (Debian slim)
+#   production        Debian slim runtime + app
+#
+# Stay on Debian slim (x86-64-v1 baseline) rather than upstream Rocky Linux 10
+# (which requires x86-64-v3 / AVX2 and aborts at glibc startup on older CPUs
+# such as Intel Ivy Bridge).
 #
 # label-studio-sdk is a git-pinned dependency in pyproject.toml/uv.lock
 # (maintained by the monorepo sync); uv fetches it during the build.
@@ -48,11 +50,10 @@ COPY pyproject.toml ../pyproject.toml
 RUN timeout --verbose --kill-after=15s 10m bun run build
 
 ################################ Stage: venv-builder
-FROM rockylinux/rockylinux:${ROCKY_VERSION}-minimal AS venv-builder
-ARG PYTHON_VERSION
+# OpenCV ships manylinux (glibc) wheels, not musllinux wheels. Debian slim
+# keeps manylinux wheel resolution fast while supporting x86-64-v1/v2 CPUs.
+FROM python:${PYTHON_VERSION}-slim-bookworm AS venv-builder
 
-# Python comes from uv (Rocky 10 has only 3.12). Production copies /opt/python to the
-# same path so the venv's interpreter symlinks resolve.
 # Every LSO dependency ships a manylinux wheel or is pure Python, so no compiler.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -60,21 +61,16 @@ ENV PYTHONUNBUFFERED=1 \
     UV_PROJECT_ENVIRONMENT="/label-studio/.venv" \
     UV_LINK_MODE="copy" \
     UV_COMPILE_BYTECODE=1 \
-    UV_PYTHON_INSTALL_DIR=/opt/python \
-    UV_PYTHON_PREFERENCE=only-managed \
+    UV_PYTHON_DOWNLOADS=never \
     UV_NO_BUILD_PACKAGE=opencv-python-headless \
     PATH="/label-studio/.venv/bin:$PATH"
 
-# git-core: uv fetches the git-pinned label-studio-sdk.
-RUN microdnf install -y --setopt=install_weak_deps=0 git-core && \
-    microdnf clean all
+# git: uv fetches the git-pinned label-studio-sdk.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends git ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
 
 COPY --from=uv /uv /usr/local/bin/uv
-# Drop the bundled pip: unused, and its vendored packages trip scanners.
-RUN uv python install ${PYTHON_VERSION} && \
-    rm -rf /opt/python/*/lib/python3*/site-packages/pip /opt/python/*/lib/python3*/site-packages/pip-* \
-           /opt/python/*/bin/pip* && \
-    ln -s "$(uv python find ${PYTHON_VERSION})" /usr/local/bin/python3
 
 WORKDIR /label-studio
 
@@ -85,7 +81,7 @@ ARG INCLUDE_DEV=false
 # Per-arch uv cache.
 ARG TARGETARCH
 
-RUN --mount=type=cache,target=/.uv-cache,id=uv-cache-lso-rocky-${TARGETARCH},sharing=shared \
+RUN --mount=type=cache,target=/.uv-cache,id=uv-cache-lso-bookworm-${TARGETARCH},sharing=shared \
     if [ "$INCLUDE_DEV" = "true" ]; then \
         uv sync --frozen --no-install-project --group test --extra uwsgi; \
     else \
@@ -100,7 +96,7 @@ COPY --from=frontend-builder /label-studio/label_studio/core/static/js/manifest.
 COPY --from=frontend-builder /label-studio/label_studio/core/static/js/sw.js ./label_studio/core/static/js/sw.js
 COPY --from=frontend-builder /label-studio/label_studio/core/static/js/sw.js.map ./label_studio/core/static/js/sw.js.map
 
-RUN --mount=type=cache,target=/.uv-cache,id=uv-cache-lso-rocky-${TARGETARCH},sharing=shared \
+RUN --mount=type=cache,target=/.uv-cache,id=uv-cache-lso-bookworm-${TARGETARCH},sharing=shared \
     if [ "$INCLUDE_DEV" = "true" ]; then \
         uv sync --frozen --group test --extra uwsgi; \
     else \
@@ -114,90 +110,8 @@ RUN cd .venv/lib/python3*/site-packages && \
     find . -mindepth 2 -type d -name tests -prune -exec rm -rf {} + && \
     rm -rf Cryptodome/SelfTest joblib/test sniffio/_tests test testing
 
-
-################################### Stage: rootfs
-# Runtime packages in an empty root: no package manager ships, and its own rpmdb
-# lets scanners see every package.
-# - nginx: nginx.org mainline (AppStream has only 1.26).
-# - libstdc++: wheels. expat: the pyuwsgi wheel links libexpat. tzdata: Python zoneinfo.
-# - bash, coreutils, findutils, gawk, sed: entrypoint scripts.
-# - grep: debugging in a running container.
-# - wget: outgoing healthchecks.
-# microdnf --installroot needs the explicit config/cache/repo options and the dnf vars
-# inside the root; releasever is the major, so packages track Rocky's current minor.
-# The erase list drops what nothing at runtime uses: nginx.org's systemd, procps and
-# shadow-utils requirements with their dependencies, PAM, repo files and docs.
-# Only installed names are erased, since the set pulled in varies with the package list.
-# rocky-release stays for /etc/os-release.
-FROM rockylinux/rockylinux:${ROCKY_VERSION}-minimal AS rootfs
-ARG ROCKY_VERSION
-RUN printf '%s\n' \
-        '[nginx-mainline]' \
-        'name=nginx mainline repo' \
-        "baseurl=https://nginx.org/packages/mainline/centos/${ROCKY_VERSION%%.*}/\$basearch/" \
-        'gpgcheck=1' \
-        'enabled=1' \
-        'gpgkey=https://nginx.org/keys/nginx_signing.key' \
-        'module_hotfixes=true' \
-        > /etc/yum.repos.d/nginx.repo && \
-    mkdir -p /rootfs/etc/dnf && \
-    cp -r /etc/dnf/vars /rootfs/etc/dnf/vars && \
-    microdnf install -y \
-        --installroot=/rootfs \
-        --releasever=${ROCKY_VERSION%%.*} \
-        --config=/etc/dnf/dnf.conf \
-        --noplugins \
-        --setopt=cachedir=/var/cache/rootfs-dnf \
-        --setopt=reposdir=/etc/yum.repos.d \
-        --setopt=varsdir=/etc/dnf/vars \
-        --setopt=install_weak_deps=0 \
-        --nodocs \
-        bash \
-        ca-certificates \
-        coreutils-single \
-        expat \
-        findutils \
-        gawk \
-        glibc-minimal-langpack \
-        grep \
-        libstdc++ \
-        nginx \
-        sed \
-        tzdata \
-        wget && \
-    erase=$(rpm --root=/rootfs -q --qf '%{NAME}\n' \
-        alternatives \
-        audit-libs \
-        bzip2-libs \
-        dbus \
-        dbus-broker \
-        dbus-common \
-        libblkid \
-        libcap-ng \
-        libeconf \
-        libfdisk \
-        libmount \
-        libseccomp \
-        libsemanage \
-        libsmartcols \
-        pam-libs \
-        pcre2-syntax \
-        procps-ng \
-        rocky-gpg-keys \
-        rocky-repos \
-        shadow-utils \
-        systemd \
-        systemd-libs \
-        systemd-pam \
-        util-linux-core | grep -v 'is not installed') && \
-    rpm --root=/rootfs -e --nodeps --noscripts $erase && \
-    rm -rf /rootfs/etc/dnf /rootfs/var/lib/dnf /rootfs/var/cache/* /rootfs/var/log/dnf* \
-        /rootfs/etc/systemd /rootfs/usr/lib/systemd /rootfs/etc/machine-id \
-        /rootfs/usr/lib64/security/pam_cap.so
-
 ################################### Stage: production
-FROM scratch AS production
-COPY --from=rootfs /rootfs /
+FROM python:${PYTHON_VERSION}-slim-bookworm AS production
 
 ENV LS_DIR=/label-studio \
     HOME=/label-studio \
@@ -209,8 +123,22 @@ ENV LS_DIR=/label-studio \
     PYTHONDONTWRITEBYTECODE=1 \
     LANG=C.UTF-8
 
-# Python the venv's interpreter symlinks point at
-COPY --from=venv-builder /opt/python /opt/python
+# Runtime packages:
+# - nginx, bash, ca-certificates, tzdata, wget, procps: server & entrypoint scripts.
+# - libexpat1: pyuwsgi links libexpat.
+# - libglib2.0-0, libgomp1, libpcre2-8-0: OpenCV / native wheels / nginx PCRE2.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
+    ca-certificates \
+    libexpat1 \
+    libglib2.0-0 \
+    libgomp1 \
+    libpcre2-8-0 \
+    nginx \
+    procps \
+    tzdata \
+    wget \
+    && rm -rf /var/lib/apt/lists/*
 
 # OpenShift arbitrary UID support
 RUN chmod g=u /etc/passwd /var/run && \
@@ -230,9 +158,6 @@ COPY --chown=1001:0 deploy deploy
 COPY --chown=1001:0 --from=venv-builder     /label-studio          $LS_DIR
 COPY --chown=1001:0 --from=frontend-builder /label-studio/web/dist $LS_DIR/web/dist
 
-# Check native wheels against the runtime image, not just the build toolchain.
-RUN python -c "import cv2; import pyarrow" && uwsgi --version
-
 ARG COMMIT_VERSION=N/A
 ARG COMMIT_BRANCH=N/A
 ARG COMMIT_MESSAGE=N/A
@@ -247,6 +172,12 @@ ENV COMMIT_VERSION=${COMMIT_VERSION} \
 RUN echo "info = {'message': '${COMMIT_MESSAGE}', 'commit': '${COMMIT_SHA}', 'date': '${COMMIT_DATE}', 'branch': '${COMMIT_BRANCH}', 'version': '${COMMIT_VERSION}'}" > $LS_DIR/label_studio/core/version_.py
 
 USER 1001
+
+# Check native wheels, uWSGI, and nginx config as the runtime user.
+RUN python -c "import cv2; import pyarrow" && uwsgi --version && \
+    mkdir -p /tmp/nginx-check && cp /etc/nginx/nginx.conf /tmp/nginx-check/nginx.conf && \
+    echo "resolver 127.0.0.1;" > /tmp/nginx-check/resolv.conf && \
+    nginx -t -c /tmp/nginx-check/nginx.conf && rm -rf /tmp/nginx-check /tmp/*_temp /tmp/nginx.pid
 
 EXPOSE 8080
 
