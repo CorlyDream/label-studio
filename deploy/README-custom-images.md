@@ -3,9 +3,11 @@
 工作流：`.github/workflows/docker-publish-custom.yml`（Publish custom Docker image）。
 使用仓库根目录的 Dockerfile，从源码构建前后端，并发布 AMD64、ARM64 两种架构。
 两个架构都构建成功后才发布版本标签。
-Python 构建和运行阶段使用 Debian slim，使 OpenCV 使用锁定版本的 manylinux
-预编译包；不允许 OpenCV 回退到耗时的源码编译。镜像构建还会检查 OpenCV、
-PyArrow 和 uWSGI 在最终运行环境中能否加载。
+Python 构建和运行阶段使用 Debian slim（`python:3.14-slim-bookworm`），一方面使 OpenCV
+使用锁定版本的 manylinux 预编译包（不允许回退到耗时的源码编译），另一方面保持
+`x86-64-v1/v2` CPU 兼容（不采用上游的 Rocky Linux 10，避免在不支持 `x86-64-v3`/AVX2
+的旧 CPU 上因 glibc 报错退出）。镜像构建还会以运行用户检查 OpenCV、PyArrow、uWSGI
+和 Nginx 配置能否正常加载。
 
 ## 构建超时
 
