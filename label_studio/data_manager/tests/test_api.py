@@ -362,6 +362,30 @@ class TestTaskListPresets(APITestCase):
         payload = next(t for t in response.json()['tasks'] if t['id'] == task.id)
         assert payload['data'] == {'text': 'keep'}
 
+    def test_results_preserve_undefined_data_key_when_mapped_column_visible(self):
+        from data_manager.models import View
+        from django.conf import settings
+
+        project = ProjectFactory(
+            created_by=self.owner,
+            organization=self.project.organization,
+            label_config='<View><Text name="text" value="$text"/></View>',
+        )
+        task = TaskFactory(project=project, data={settings.DATA_UNDEFINED_NAME: 'hello'})
+        view = View.objects.create(
+            project=project,
+            data={'hiddenColumns': {'explore': ['tasks:inner_id'], 'labeling': ['tasks:id', 'tasks:inner_id']}},
+        )
+
+        response = self.client.get(
+            '/api/tasks/',
+            {'project': project.id, 'fields': 'results', 'view': view.id, 'resolve_uri': '0', 'page_size': 10},
+        )
+
+        assert response.status_code == 200
+        payload = next(t for t in response.json()['tasks'] if t['id'] == task.id)
+        assert payload['data'] == {'text': 'hello'}
+
     def test_changed_since_keyset_loop_survives_deletes_and_shared_timestamps(self):
         now = timezone.now()
         window_from = now - timedelta(minutes=15)
@@ -489,6 +513,94 @@ class TestTaskListVisibleDataPayload(APITestCase):
         task_payload = next(t for t in response.json()['tasks'] if t['id'] == task.id)
         assert task_payload['data'] == {'keep': 'yes'}
         assert 'drop' not in task_payload['data']
+
+    def test_undefined_data_key_preserved_when_mapped_config_column_visible(self):
+        """Tasks stored under $undefined$ still return their image/data under the config key."""
+        from data_manager.models import View
+        from django.conf import settings
+
+        project = ProjectFactory(
+            label_config="""
+            <View>
+              <Image name="image" value="$image"/>
+              <Choices name="label" toName="image">
+                <Choice value="a"/>
+              </Choices>
+            </View>
+            """
+        )
+        image_url = '/data/upload/24/sample.jpeg'
+        task = TaskFactory(project=project, data={settings.DATA_UNDEFINED_NAME: image_url})
+        view = View.objects.create(
+            project=project,
+            data={
+                'hiddenColumns': {
+                    'explore': ['tasks:inner_id'],
+                    'labeling': ['tasks:id', 'tasks:inner_id'],
+                }
+            },
+        )
+
+        self.client.force_authenticate(project.created_by)
+        response = self.client.get(
+            '/api/tasks/',
+            {'project': project.id, 'view': view.id, 'resolve_uri': '0', 'page_size': 10},
+        )
+
+        assert response.status_code == 200
+        task_payload = next(t for t in response.json()['tasks'] if t['id'] == task.id)
+        assert task_payload['data'] == {'image': image_url}
+
+    def test_undefined_data_key_dropped_before_resolve_when_mapped_config_column_hidden(self):
+        """When the mapped config column is hidden in both modes, $undefined$ is dropped before resolve_uris."""
+        from data_manager.models import View
+        from django.conf import settings
+
+        project = ProjectFactory(
+            label_config="""
+            <View>
+              <Image name="image" value="$image"/>
+              <Choices name="label" toName="image">
+                <Choice value="a"/>
+              </Choices>
+            </View>
+            """
+        )
+        task = TaskFactory(
+            project=project,
+            data={settings.DATA_UNDEFINED_NAME: 's3://bucket/hidden.jpg', 'extra': 'keep'},
+        )
+        summary = project.summary
+        summary.all_data_columns = {settings.DATA_UNDEFINED_NAME: 1, 'extra': 1}
+        summary.save(update_fields=['all_data_columns'])
+        view = View.objects.create(
+            project=project,
+            data={
+                'hiddenColumns': {
+                    'explore': ['tasks:data.image'],
+                    'labeling': ['tasks:data.image'],
+                }
+            },
+        )
+
+        seen_keys = []
+        original_resolve_uris = Task.resolve_uris
+
+        def spy_resolve_uris(task_obj, task_data, proj):
+            seen_keys.append(set(task_data.keys()))
+            return original_resolve_uris(task_obj, task_data, proj)
+
+        self.client.force_authenticate(project.created_by)
+        with patch.object(Task, 'resolve_uris', spy_resolve_uris):
+            response = self.client.get(
+                '/api/tasks/',
+                {'project': project.id, 'view': view.id, 'page_size': 10},
+            )
+
+        assert response.status_code == 200
+        task_payload = next(t for t in response.json()['tasks'] if t['id'] == task.id)
+        assert task_payload['data'] == {'extra': 'keep'}
+        assert seen_keys == [{'extra'}]
 
     def test_all_columns_computed_once_per_request(self):
         from data_manager.functions import get_all_columns
