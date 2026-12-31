@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 import ujson as json
+from core.label_config import replace_task_data_undefined_with_config_field
 from data_manager.models import Filter, FilterGroup, View
 from data_manager.prepare_params import filters_schema, ordering_schema, selected_items_schema
 from django.conf import settings
@@ -755,6 +756,14 @@ class PredictionsDMFieldSerializer(serializers.SerializerMethodField):
     pass
 
 
+def _filter_visible_task_data(data, project, visible_data_keys):
+    """Restrict task.data to visible DM columns after resolving $undefined$ to the config key."""
+    if project is not None and settings.DATA_UNDEFINED_NAME in data:
+        data = dict(data)
+        replace_task_data_undefined_with_config_field(data, project)
+    return {key: value for key, value in data.items() if key in visible_data_keys}
+
+
 class DataManagerTaskSerializer(TaskSerializer):
     """Data Manager Task Serializer with FSM state support."""
 
@@ -793,7 +802,7 @@ class DataManagerTaskSerializer(TaskSerializer):
         # Restrict task.data to visible DM columns before URI resolve (FIT-2416).
         visible_data_keys = self.context.get('dm_visible_data_keys')
         if visible_data_keys is not None and isinstance(getattr(obj, 'data', None), dict):
-            obj.data = {key: value for key, value in obj.data.items() if key in visible_data_keys}
+            obj.data = _filter_visible_task_data(obj.data, self.project(obj), visible_data_keys)
 
         ret = super(DataManagerTaskSerializer, self).to_representation(obj)
         if not self.context.get('annotations'):
@@ -1011,7 +1020,7 @@ class TaskResultsSerializer(BaseTaskSerializer):
     def to_representation(self, task):
         visible_data_keys = self.context.get('dm_visible_data_keys')
         if visible_data_keys is not None and isinstance(task.data, dict):
-            task.data = {key: value for key, value in task.data.items() if key in visible_data_keys}
+            task.data = _filter_visible_task_data(task.data, self.project(task), visible_data_keys)
         return super().to_representation(task)
 
 
